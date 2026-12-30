@@ -2,8 +2,8 @@
 
 Chrome trafiğini tek tıkla bir proxy üzerinden yönlendiren, **kişisel kullanım için** yazılmış hafif bir Manifest V3 Chrome eklentisi. İki şekilde çalışır:
 
-1. **Hazır ücretsiz proxy'ler (kurulum gerektirmez):** Eklenti kurulduğu anda 36 çalışan ücretsiz proxy'yi (29 ülke: Hollanda, Almanya, Türkiye, ABD, İngiltere, Fransa, Singapur, Meksika…) otomatik yükler. Popup'taki listeden ülke seçip **Bağlan**'a basmak yeterlidir.
-2. **Kendi gost sunucunuz (isteğe bağlı, en güvenlisi):** Oracle Cloud Always Free veya herhangi bir VPS üzerinde [`gost`](https://github.com/go-gost/gost) v3 (MIT) ile kendi HTTPS proxy'nizi kurup Ayarlar'dan ekleyebilirsiniz.
+1. **Hazır ücretsiz proxy'ler (kurulum gerektirmez):** Eklenti kurulduğu anda TLS doğrulamasından geçmiş çalışan ücretsiz proxy'leri (2026-12-30 anlık görüntüsü: 13 proxy / 12 ülke: İngiltere, Almanya, ABD, Kanada, Singapur, Fransa, Japonya, Hindistan, Hong Kong, Brezilya, Bangladeş, Türkiye, Avustralya…) otomatik yükler. Popup'taki listeden ülke seçip **Bağlan**'a basmak yeterlidir. Liste GitHub Actions ile **her gün** yeniden taranıp GitHub Releases'te `seed-YYYYMMDD` etiketiyle yayımlanır; eklenti de GitHub'dan kendini güncelleyebilir.
+2. **Kendi gost sunucunuz (isteğe bağlı, en güvenlisi):** Oracle Cloud Always Free veya herhangi bir VPS üzerinde [`gost`](https://github.com/go-gost/gost) v3 (MIT) ile kendi HTTPS proxy'nizi kurup Ayarlar'dan ekleyebilirsiniz. Alternatif olarak derin paket incelemesine karşı **Xray + VLESS + REALITY** kurulumu da hazır betikle yapılabilir (`server/install-xray.sh`).
 
 - **Tek tıkla bağlan / kes** — Browsec benzeri sade bir popup.
 - **Reklamsız, abonelik yok, hesap yok, takip yok** — kod tamamen bu klasörde; dışarıya kullanıcı verisi gönderilmez (bağlantı testi için `api.ipify.org` ve `ipwho.is`, hazır proxy taraması için ProxyScrape v4 API çağrılır).
@@ -43,17 +43,24 @@ tunel-vpn/
 │  ├─ manifest.json           MV3 izinleri: proxy, storage, privacy, webRequest, webRequestAuthProvider, alarms
 │  ├─ background.js           Service worker: proxy, auth, WebRTC, watchdog, yedekleme, tohumlama, proxy taraması
 │  ├─ countries.js            Türkçe ülke adları ve bayrak yardımcıları
-│  ├─ seed-nodes.js           Hazır ücretsiz proxy listesi (36 proxy / 29 ülke, 2026-12-30 anlık görüntüsü)
+│  ├─ seed-nodes.js           Hazır proxy listesi (yerleşik anlık görüntü; güncel liste GitHub'dan çekilir)
+│  ├─ seed-nodes.json         Aynı listenin makine tarafından okunabilir/GitHub güncelleme kopyası
 │  ├─ popup.html / .css / .js Bağlan/Kes, ülkeye göre gruplu sunucu seçimi, tarama, çıkış IP/konum/gecikme kartı
 │  ├─ options.html / .css / .js Sunucu listesi, ekleme/düzenleme/silme, "Hazır Sunucuları Yenile", ayarlar, yedekleme
 │  └─ icons/                  icon16, icon32, icon48, icon128 (PowerShell ile üretildi)
 ├─ server/
-│  ├─ install.sh              Ubuntu/Debian tek komut kurulum (gost + certbot + systemd + iptables/ufw)
+│  ├─ install.sh              Ubuntu/Debian tek komut gost HTTPS kurulumu (certbot + systemd + iptables/ufw)
+│  ├─ install-xray.sh         Alternatif Xray + VLESS + REALITY kurulum betiği
+│  ├─ xray-client-config.example.json  Yerel Xray SOCKS5 köprüsü için istemci örneği
 │  ├─ gost.yml.example        Elle kurulum için örnek gost yapılandırması
-│  └─ README.md               Oracle Always Free + DNS + port + kurulum + sorun giderme
+│  └─ README.md               Oracle Always Free + DNS + port + kurulum + ikinci sunucu + Xray + sorun giderme
 ├─ tools/
-│  ├─ scan-free-proxies.ps1   Ücretsiz proxy kaynaklarını (ProxyScrape v4, proxifly, monosans) test edip listeleyen tarayıcı
-│  └─ build-seed.ps1          Tarama sonucundan extension/seed-nodes.js dosyasını üreten betik
+│  ├─ scan-free-proxies.ps1   Proxy kaynaklarını (ProxyScrape v4, proxifly, monosans) TLS doğrulamasıyla test eden tarayıcı
+│  └─ build-seed.ps1          Tarama sonucundan seed-nodes.js + seed-nodes.json üreten betik
+├─ .github/workflows/
+│  ├─ daily-seed.yml          Her gün proxy tarar, listeyi işler ve seed-YYYYMMDD release'i yayınlar
+│  └─ release.yml             v* etiketlerinde eklenti ZIP'ini release'e yükler
+├─ CHANGELOG.md               Sürüm ve günlük tohum değişiklikleri
 ├─ tests/
 │  ├─ harness.html            chrome.* API taklidiyle 118 mantık testi (tarayıcıda çalışır)
 │  ├─ e2e.ps1                 Gerçek Chrome'da (headless + CDP) 35 uçtan uca kontrol ve ekran görüntüleri
@@ -172,13 +179,28 @@ Hazır ücretsiz proxy'ler kişisel/rastgele işler ve sansür aşımı için ye
 
 ---
 
+## Güncellemeler (GitHub)
+
+Eklenti iki tür güncellemeyi ayrı ayrı yönetir (Ayarlar → **Güncellemeler**):
+
+1. **Hazır proxy listesi güncellemesi (varsayılan açık):** Service worker günde birkaç kez `raw.githubusercontent.com/skizilisik/tunel-vpn/main/extension/seed-nodes.json` adresini çeker; liste geçerliyse (en az 8 proxy, doğru şema) hazır düğümleri değiştirir, elle eklenen sunuculara ve seçime dokunmaz. Yeni liste sürüm zaman damgasıyla izlenir; yerleşik tohumdan eskiyse uygulanmaz.
+2. **Uygulama sürümü denetimi (varsayılan açık):** GitHub'daki `manifest.json` sürümü ve son Release denetlenir. Yeni sürüm varsa popup'ta kapatılabilir bir bant ve Ayarlar'da sürüm notlarıyla birlikte indirme kartı görünür. Paketlenmemiş eklenti kendini dosya olarak değiştiremeyeceği için güncelleme, yeni ZIP'i indirip `chrome://extensions` sayfasından **Yeniden Yükle** ile yapılır; depolama/ayarlar korunur.
+
+Her iki denetim de 6 saatlik kısmaya (throttle) sahiptir; "Şimdi Denetle" düğmesi kısmayı atlar. Ağ hataları `updateInfo` içinde saklanır ve kullanıcıyı kilitlemez.
+
+### Günlük otomasyon
+
+`.github/workflows/daily-seed.yml` her gün 03:23 UTC'de (Türkiye saatiyle 06:23) `scan-free-proxies.ps1` + `build-seed.ps1` çalıştırır; TLS doğrulamasından geçen proxy'leri `seed-nodes.js`/`.json` olarak işler, ham tarama sonucunu `seed-data/history/` altında arşivler, değişiklik varsa commit atar ve `seed-YYYYMMDD` etiketli **ön sürüm (prerelease)** olarak listeyi ve ham JSON'u yayımlar. `release.yml` ise `v*` etiketlerinde eklenti ZIP'ini resmi Release'e yükler.
+
+---
+
 ## Testler
 
 Makinede Node.js olmadığı için iki katmanlı, tamamen Chrome + PowerShell ile çalışan testler var.
 
 ### 1) Mantık testleri — `tests/harness.html`
 
-`chrome.*` API'lerini ve ağı (ipify, ipwho.is, ProxyScrape) taklit eden bir sayfada `countries.js`, `seed-nodes.js` ve `background.js`'i yükler: sözdizimi, düğüm kaydetme/doğrulama, bağlanma, proxy/WebRTC uygulama, auth eşleştirme, hata geri alma, watchdog + yedek sunucu, ayarlar, silme, içe aktarma, `onStartup` geri yükleme ve **hazır proxy katmanı**: kurulumda otomatik tohumlama, tekrar tohumlamama, service worker açılışında tohumlama, otomatik bağlanmada aynı ülke yedeği ve 1+3 deneme sınırı, watchdog'da otomatik yedek, "Sunucuları Yenile" taramasının birleştirme/ülke sınırı/seçim koruma davranışı, iptal, bağlıyken reddetme, ölü tarama kaydının yok sayılması… (**118 kontrol**).
+`chrome.*` API'lerini ve ağı (ipify, ipwho.is, ProxyScrape, GitHub raw/API) taklit eden bir sayfada `countries.js`, `seed-nodes.js` ve `background.js`'i yükler: sözdizimi, düğüm kaydetme/doğrulama, bağlanma, proxy/WebRTC uygulama, auth eşleştirme, hata geri alma, watchdog + yedek sunucu, ayarlar, silme, içe aktarma, `onStartup` geri yükleme, hazır proxy katmanı (otomatik tohumlama, sürüm göçü, aynı ülke yedeği, 1+3 deneme sınırı, tarama birleştirme/ülke sınırı/seçim koruma/iptal) ve **GitHub güncelleme katmanı** (uzak tohum uygulama/doğrulama, sürüm denetimi, ayar anahtarları) ile MITM/TLS bütünlük reddi… (**135 kontrol**).
 
 ```powershell
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
@@ -189,7 +211,7 @@ $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 
 ### 2) Uçtan uca test — `tests/e2e.ps1`
 
-Gerçek Chrome 159'u headless başlatır, paketlenmemiş eklentiyi CDP `Extensions.loadUnpacked` ile yükler, popup ve ayarlar sayfalarını açar, gerçek formlarla sunucu ekler, ulaşılamayan bir proxy'ye bağlanmayı dener ve şunları doğrular (**35 kontrol**): boş durum, tohumlama sonrası popup (36 hazır proxy / 29 ülke, ülke grupları, bayrak + Türkçe ad + sayı, en hızlı proxy'nin seçili gelmesi), kart/rozet, form doğrulama, şifre göster/gizle, ayar kaydetme, kalıcı depolama, başarısız bağlanma sonrası `chrome.proxy`/WebRTC temizliği, bağlı görünüm, bağlıyken yedek sunucuya geçiş denemesi ve geri alma, Ayarlar'daki **Hazır Sunucuları Yenile** denetimi. Ayrıca `tests/shot-*.png` ekran görüntülerini üretir.
+Gerçek Chrome 159'u headless başlatır, paketlenmemiş eklentiyi CDP `Extensions.loadUnpacked` ile yükler, popup ve ayarlar sayfalarını açar, gerçek formlarla sunucu ekler, ulaşılamayan bir proxy'ye bağlanmayı dener ve şunları doğrular (**35 kontrol**): boş durum, tohumlama sonrası popup (tohum dosyasındaki gerçek sayılarla dinamik doğrulama: ülke grupları, bayrak + Türkçe ad + sayı, en hızlı proxy'nin seçili gelmesi), kart/rozet, form doğrulama, şifre göster/gizle, ayar kaydetme, kalıcı depolama, başarısız bağlanma sonrası `chrome.proxy`/WebRTC temizliği, bağlı görünüm, bağlıyken yedek sunucuya geçiş denemesi ve geri alma, Ayarlar'daki **Hazır Sunucuları Yenile** ve **Güncellemeler** denetimleri. Ayrıca `tests/shot-*.png` ekran görüntülerini üretir.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e.ps1
@@ -197,7 +219,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e.ps1
 
 > Not: Markalı Google Chrome 137+ sürümlerinde `--load-extension` kaldırıldığı için test, `--enable-unsafe-extension-debugging` + DevTools `Extensions.loadUnpacked` kullanır. Elle yüklemede (`chrome://extensions` → Paketlenmemiş öğe yükle) böyle bir bayrak gerekmez.
 
-Son çalıştırma sonuçları: **harness 118/118**, **e2e 35/35** geçti.
+Son çalıştırma sonuçları: **harness 135/135**, **e2e 35/35** geçti.
 
 ### 3) Hazır proxy listesini yenileme (geliştirici)
 
@@ -217,7 +239,8 @@ Ayrıntı için betiklerin başındaki parametrelere bakın (`-MaxCandidates`, `
 
 ## Güvenlik ve gizlilik notları
 
-- **Ücretsiz hazır proxy'ler üçüncü taraf cihazlardır:** Trafiğiniz o proxy operatöründen geçer. HTTPS sitelerinde uçtan uca TLS korunduğu için içerik okunamaz; ancak ziyaret ettiğiniz alan adları, DNS sorguları ve **şifresiz HTTP** trafiğin içeriği görülebilir, hatta değiştirilebilir. Bankacılık, e-posta, iş hesapları gibi hassas oturumlarda kendi gost sunucunuzu kullanın veya proxy'yi kapatın; Ayarlar'daki bypass listesine hassas sitelerinizi ekleyin.
+- **Ücretsiz hazır proxy'ler üçüncü taraf cihazlardır:** Trafiğiniz o proxy operatöründen geçer. HTTPS sitelerinde uçtan uca TLS korunduğu için içerik okunamaz; ancak ziyaret ettiğiniz alan adları, DNS sorguları ve **şifresiz HTTP** trafiğin içeriği görülebilir, hatta değiştirilebilir. Bankacılık, e-posta, iş hesapları gibi hassas oturumlarda kendi gost sunucunuzu (veya Xray REALITY) kullanın; Ayarlar'daki bypass listesine hassas sitelerinizi ekleyin.
+- **TLS kesen (MITM) proxy'ler elenir:** Bazı ücretsiz proxy'ler HTTPS bağlantısının sertifikasını kendi sertifikalarıyla değiştirir; Chrome bu sitelerde sertifika hatası verir ve sayfa açılmaz. Tarayıcı, hem liste taramasında hem de bağlantı anında `google.com/generate_204` ve Cloudflare üzerinden sertifika doğrulaması yapar; bu tür proxy'ler listeye alınmaz/reddedilir ve otomatik yedeğe geçilir. Yine de bu kontrol tüm siteleri değil yalnızca doğrulama uçlarını kapsar; hassas işler için kendi sunucunuz esastır.
 - **Hazır proxy'ler kalıcı değildir:** Ücretsiz public proxy'ler saatler/günler içinde ölebilir. Eklenti bağlanırken aynı ülkeden yedeğe, watchdog ile de başka proxy'ye geçmeyi dener; yine olmazsa **Sunucuları Yenile** ile yeni liste çekin.
 - **Kişisel kullanım:** Kendi sunucunuz tek kullanıcı içindir; güçlü ve uzun bir proxy şifresi kullanın. Aynı sunucuyu başkalarına açmayın.
 - **Şifreler:** `chrome.storage.local` içinde düz metin saklanır (Chrome'un kendi profil koruması altında). Chrome profilinizi paylaşmayın; yedek JSON dosyasını güvenli tutun. Hazır proxy'lerde kullanıcı adı/şifre yoktur.
@@ -236,7 +259,7 @@ Hayır. Chrome içi bir HTTP/HTTPS proxy'sidir. Yalnızca Chrome trafiğini kaps
 `extension/seed-nodes.js` içindeki liste, ProxyScrape v4 API'sinin ücretsiz public proxy listelerinden (`ps-elite`, `ps-ssl`, `ps-all`) `tools/scan-free-proxies.ps1` ile test edilerek seçilmiş 36 çalışan proxy'dir. Sunucular gönüllü/ücretsiz proxy operatörlerine aittir; bu yüzden hız ve ömür garanti değildir. Eklentideki **Sunucuları Yenile** aynı kaynakları canlı tarar.
 
 **Hangi ülkeler var?**
-Tohum listesinde 29 ülke var: Hollanda (2), Almanya (2), Türkiye (2), ABD (2), Meksika (2), Singapur (2), İngiltere, Fransa, Kanada, Polonya, İspanya, Hong Kong, Endonezya, Ekvador, Filipinler, Hindistan, Ukrayna, Bolivya, Peru, Vietnam, Kazakistan, Japonya, Katar, Tayland, Arjantin, Bangladeş, Paraguay, Dominik Cumhuriyeti, Brezilya'dan birer proxy. Tarama yeni ülkeler ekleyebilir; liste popup'ta her zaman canlı ülkelere göre gruplanır.
+Yerleşik tohum anlık görüntüsünde 12 ülke var: İngiltere, Almanya, ABD (2), Kanada, Singapur, Fransa, Japonya, Hindistan, Hong Kong, Brezilya, Bangladeş, Türkiye ve Avustralya. Bu liste ücretsiz proxy'lerin o anki sağlığına göre değişir; GitHub günlük taraması ve eklenti içi **Sunucuları Yenile** yeni ülkeler ekleyebilir. Popup her zaman güncel listeyi ülkeye göre gruplayıp gösterir.
 
 **Neden bağlanınca "Sunucuları Yenile" diyor?**
 Seçili hazır proxy (ve denenen yedekler) o anda yanıt vermiyor demektir. Bu ücretsiz proxy'lerde sık görülür. Popup'taki döngü okuna basıp taramayı çalıştırın; birkaç saniyede çalışan yeni proxy'ler listelenir.
