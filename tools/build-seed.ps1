@@ -51,7 +51,9 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine(' * Tunel - hazir (ucretsiz) proxy listesi')
 [void]$sb.AppendLine(' * tools/build-seed.ps1 tarafindan otomatik uretildi. Elle duzenlemeyin.')
 [void]$sb.AppendLine(' * Kaynak: ProxyScrape, proxifly ve monosans acik ucretsiz proxy listeleri;')
-[void]$sb.AppendLine(' * adaylar HTTPS CONNECT (api.ipify.org) ile test edilip cikis IP konumu dogrulanmistir.')
+[void]$sb.AppendLine(' * adaylar HTTPS CONNECT (api.ipify.org) ile test edilip cikis IP konumu dogrulanir;')
+[void]$sb.AppendLine(' * ayrica google/cloudflare uzerinden TLS sertifika dogrulamasi yapilarak MITM')
+[void]$sb.AppendLine(' * proxy turleri elenir.')
 [void]$sb.AppendLine(' * Ucretsiz proxy ler zamanla olebilir: eklentideki "Sunuculari Yenile" yeni calisanlari bulur.')
 [void]$sb.AppendLine(' */')
 [void]$sb.AppendLine("self.TUNEL_SEED_META = { generatedAt: '$now', count: $($picked.Count), countries: $countries };")
@@ -66,6 +68,29 @@ foreach ($r in $picked) {
 $fullOut = if ([IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path (Get-Location) $OutFile }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($fullOut, $sb.ToString(), $utf8NoBom)
+
+# Ayni verinin JSON kopyasi: eklenti GitHub'dan bu dosyayi indirip listeyi gunceller
+$jsonOut = [IO.Path]::ChangeExtension($fullOut, '.json')
+$jsonPayload = [ordered]@{
+  generatedAt = $now
+  count = $picked.Count
+  countries = $countries
+  proxies = @($picked | ForEach-Object {
+    [ordered]@{
+      host = [string]$_.host
+      port = [int]$_.port
+      countryCode = ([string]$_.countryCode).ToUpperInvariant()
+      country = [string]$_.country
+      city = [string]$_.city
+      latencyMs = [int]$_.latencyMs
+      isp = [string]$_.isp
+      source = [string]$_.source
+    }
+  })
+}
+$jsonText = $jsonPayload | ConvertTo-Json -Depth 5
+[IO.File]::WriteAllText($jsonOut, $jsonText, $utf8NoBom)
+Write-Output ("JSON: {0}" -f $jsonOut)
 
 Write-Output ("Yazildi: {0} ({1} proxy, {2} ulke)" -f $fullOut, $picked.Count, $countries)
 $by = $picked | Group-Object { ([string]$_.countryCode).ToUpperInvariant() } | Sort-Object { ($_.Group | Measure-Object { [int]$_.latencyMs } -Minimum).Minimum }
