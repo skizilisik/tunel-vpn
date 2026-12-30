@@ -1,0 +1,47 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "reality-out",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "SUNUCU_IP_VEYA_ALAN_ADI",
+            "port": 443,
+            "users": [
+              {
+                "id": "INSTALL_XRAY_CIKTISINDAKI_UUID",
+                "encryption": "none",
+                "flow": "xtls-rprx-vision"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "www.microsoft.com",
+          "fingerprint": "chrome",
+          "publicKey": "INSTALL_XRAY_CIKTISINDAKI_PUBLIC_KEY",
+          "shortId": "INSTALL_XRAY_CIKTISINDAKI_SHORT_ID"
+        }
+      }
+    },
+    { "tag": "direct", "protocol": "freedom" }
+  ]
+}
