@@ -94,5 +94,9 @@ jobs:
           $title = "Hazir proxy listesi - ${{ steps.seed.outputs.date_iso }}"
           $notes = "Gunluk otomatik tarama.`n`n- Calisan ve TLS dogrulamasindan gecen proxy: **${{ steps.seed.outputs.proxy_count }}**`n- Ulke: **${{ steps.seed.outputs.country_count }}**`n- Tarama cikti dosyasi ve tohum listesi ektir.`n`nNot: Ucretsiz proxy'ler gecicidir; eklenti icindeki 'Hazir Sunuculari Yenile' ile anlik liste cekebilirsiniz."
           $work = "seed-data/history/working-${{ steps.seed.outputs.date_tag }}.json"
-          gh release create $tag --title $title --notes $notes --prerelease `
-            "extension/seed-nodes.json" "extension/seed-nodes.js" $work
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag "extension/seed-nodes.json" "extension/seed-nodes.js" $work --clobber
+          } else {
+            gh release create $tag --title $title --notes $notes --prerelease `
+              "extension/seed-nodes.json" "extension/seed-nodes.js" $work
+          }
