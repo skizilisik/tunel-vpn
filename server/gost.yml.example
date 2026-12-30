@@ -1,0 +1,23 @@
+# Tünel — gost HTTPS proxy örnek yapılandırması
+#
+# install.sh bu dosyayı /etc/gost/gost.yml olarak (gerçek kullanıcı adı/şifre ve
+# sertifika yollarıyla) otomatik oluşturur. Elle kurulum yapacaksanız değerleri
+# değiştirip şu komutla çalıştırabilirsiniz:
+#
+#   gost -C /etc/gost/gost.yml
+#
+# Chrome tarafında proxy türü "HTTPS" (http+tls), port 8443 olarak girilir.
+
+services:
+  - name: tunel-proxy
+    addr: ":8443"
+    handler:
+      type: http
+      auth:
+        username: 'KULLANICI_ADI'
+        password: 'GUCLU_SIFRE'
+    listener:
+      type: tls
+      tls:
+        certFile: /etc/gost/cert.pem
+        keyFile: /etc/gost/key.pem

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tünel</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/>
+            <path d="M9.5 12.2l1.8 1.8 3.4-3.8"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">Tünel</div>
+          <div class="brand-sub">Kişisel proxy</div>
+        </div>
+      </div>
+      <button id="open-options" class="icon-btn" type="button" title="Ayarlar" aria-label="Ayarlar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.98 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.98a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9c.12.61.65 1.03 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.97z"/>
+        </svg>
+      </button>
+    </header>
+
+    <section class="hero" aria-label="Bağlantı durumu">
+      <div class="status-row">
+        <span id="status-pill" class="pill off"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">Bağlı değil</span></span>
+        <span id="status-node" class="status-node"></span>
+      </div>
+
+      <div class="server-row">
+        <label class="sr-only" for="node-select">Sunucu</label>
+        <select id="node-select" class="select" aria-label="Sunucu seç"></select>
+        <button id="refresh-nodes-btn" class="icon-btn refresh-btn" type="button" title="Sunucuları yenile (yeni çalışan proxy'ler bul)" aria-label="Sunucuları yenile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+      </div>
+      <div id="server-meta" class="server-meta" hidden></div>
+
+      <button id="toggle-btn" class="toggle-btn" type="button">
+        <span class="toggle-icon" aria-hidden="true">
+          <svg class="icon-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v10"/>
+            <path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>
+          </svg>
+          <span class="spinner"></span>
+        </span>
+        <span id="toggle-text">Bağlan</span>
+      </button>
+    </section>
+
+    <section id="scan-box" class="scan-box" hidden aria-live="polite">
+      <div class="scan-head">
+        <span class="scan-spinner" aria-hidden="true"></span>
+        <span id="scan-text" class="scan-text">Sunucular taranıyor…</span>
+        <button id="scan-cancel" class="link-btn" type="button">İptal</button>
+      </div>
+      <div class="scan-bar" aria-hidden="true"><div id="scan-fill" class="scan-fill"></div></div>
+    </section>
+
+    <section id="empty-state" class="empty" hidden>
+      <div class="empty-title">Henüz sunucu yok</div>
+      <p class="empty-text">Ücretsiz proxy listelerini tarayıp çalışanları otomatik ekleyelim ya da kendi sunucunuzu ekleyin.</p>
+      <div class="empty-actions">
+        <button id="scan-btn" class="btn btn-primary" type="button">Hazır Sunucuları Bul</button>
+        <button id="add-server-btn" class="btn btn-secondary" type="button">Kendi Sunucumu Ekle</button>
+      </div>
+    </section>
+
+    <section id="info-card" class="info-card" hidden aria-label="Bağlantı bilgisi">
+      <div class="info-head">
+        <span class="info-title">Bağlantı bilgisi</span>
+        <button id="refresh-btn" class="icon-btn small" type="button" title="Yenile" aria-label="Bağlantıyı test et">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+      </div>
+      <dl class="info-grid">
+        <div class="info-row">
+          <dt>Çıkış IP</dt>
+          <dd id="info-ip" class="mono">—</dd>
+        </div>
+        <div class="info-row" id="row-location">
+          <dt>Konum</dt>
+          <dd id="info-location">—</dd>
+        </div>
+        <div class="info-row" id="row-isp">
+          <dt>Sağlayıcı</dt>
+          <dd id="info-isp">—</dd>
+        </div>
+        <div class="info-row">
+          <dt>Gecikme</dt>
+          <dd id="info-latency">—</dd>
+        </div>
+      </dl>
+      <div id="auto-note" class="auto-note" hidden>Hazır proxy üçüncü tarafa aittir. HTTPS siteler uçtan uca şifreli kalır; yine de hassas hesaplarda kendi sunucunuzu tercih edin.</div>
+    </section>
+
+    <div id="alert" class="alert" role="alert" hidden></div>
+
+    <div id="hint" class="hint">Bağlanınca çıkış IP'niz ve konumunuz burada görünür.</div>
+
+    <footer class="footer">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="4" y="11" width="16" height="10" rx="2"/>
+        <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+      </svg>
+      <span>Veriler yalnızca bu tarayıcıda saklanır.</span>
+    </footer>
+  </div>
+
+  <script src="countries.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

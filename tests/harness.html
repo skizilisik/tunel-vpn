@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Tünel — test harness</title>
+  <style>
+    body { font-family: ui-monospace, Consolas, monospace; padding: 16px; background: #0f172a; color: #e2e8f0; }
+    pre { white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <pre id="out">running...</pre>
+
+  <!-- 1) chrome API taklidi -->
+  <script>
+    (function () {
+      const storage = {};
+      const events = {
+        message: [], auth: [], alarm: [], startup: [], installed: []
+      };
+      const state = {
+        proxy: null,
+        webrtc: 'default',
+        badge: { text: '', color: '', title: '' },
+        alarmsCreated: [],
+        alarmsCleared: 0,
+        failHosts: new Set(),
+        lastFetchUrls: [],
+        geoByIp: {},
+        scanProxies: [],
+        scanFetchGate: null,
+        scanFail: false
+      };
+      const hostsIp = {
+        'a.example': '203.0.113.1',
+        'b.example': '203.0.113.2',
+        'c.example': '203.0.113.3',
+        's1.example': '198.51.100.11',
+        's2.example': '198.51.100.12',
+        's3.example': '198.51.100.13',
+        's4.example': '198.51.100.14',
+        's5.example': '198.51.100.15',
+        's6.example': '198.51.100.16',
+        's7.example': '198.51.100.17'
+      };
+
+      function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+      function event(name) {
+        return { addListener: (fn) => { events[name].push(fn); } };
+      }
+
+      window.__mock = { storage, events, state, hostsIp, clone };
+      // Service worker açılışta tohumlama denetimi yapar; testlerin boş listeyle başlaması için
+      // önceden tohumlanmış say (ilerideki tohumlama testi bu kaydı siler).
+      storage.seededAt = 1;
+
+      window.chrome = {
+        runtime: {
+          lastError: null,
+          onMessage: event('message'),
+          onStartup: event('startup'),
+          onInstalled: event('installed')
+        },
+        storage: {
+          local: {
+            get: async (defaults) => {
+              const out = {};
+              for (const k of Object.keys(defaults || {})) {
+                out[k] = Object.prototype.hasOwnProperty.call(storage, k) ? clone(storage[k]) : clone(defaults[k]);
+              }
+              return out;
+            },
+            set: async (obj) => {
+              for (const k of Object.keys(obj)) storage[k] = clone(obj[k]);
+            }
+          }
+        },
+        proxy: {
+          settings: {
+            set: (details, cb) => { state.proxy = clone(details); cb && cb(); },
+            clear: (_details, cb) => { state.proxy = null; cb && cb(); },
+            get: (_details, cb) => { cb && cb(clone(state.proxy)); }
+          }
+        },
+        privacy: {
+          network: {
+            webRTCIPHandlingPolicy: {
+              get: (_details, cb) => cb && cb({ value: state.webrtc, levelOfControl: 'controllable_by_this_extension' }),
+              set: (details, cb) => { state.webrtc = details.value; cb && cb(); }
+            }
+          }
+        },
+        webRequest: { onAuthRequired: event('auth') },
+        alarms: {
+          create: (name, info) => { state.alarmsCreated.push({ name, info }); },
+          clear: (name) => { state.alarmsCleared++; return true; },
+          onAlarm: event('alarm')
+        },
+        action: {
+          setBadgeText: async (o) => { state.badge.text = o.text; },
+          setBadgeBackgroundColor: async (o) => { state.badge.color = o.color; },
+          setTitle: async (o) => { state.badge.title = o.title; }
+        }
+      };
+
+      // Ağ taklidi: proxy ayarındaki sunucu adresine göre IP döndürür
+      window.fetch = async (url) => {
+        const u = String(url);
+        state.lastFetchUrls.push(u);
+        // Proxy listesi sağlayıcıları (tarama)
+        if (u.indexOf('api.proxyscrape.com') !== -1) {
+          if (state.scanFetchGate) await state.scanFetchGate;
+          if (state.scanFail) throw new TypeError('Failed to fetch');
+          const elite = u.indexOf('anonymity=elite') !== -1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              proxies: elite && Array.isArray(state.scanProxies) ? state.scanProxies : []
+            })
+          };
+        }
+        const rules = state.proxy && state.proxy.value && state.proxy.value.rules;
+        const host = rules && rules.singleProxy ? rules.singleProxy.host : null;
+        if (host && state.failHosts.has(host)) {
+          throw new TypeError('Failed to fetch');
+        }
+        const ip = hostsIp[host] || '198.51.100.99';
+        if (u.indexOf('api.ipify.org') !== -1) {
+          return { ok: true, status: 200, json: async () => ({ ip }) };
+        }
+        if (u.indexOf('ipwho.is') !== -1) {
+          const m = /ipwho\.is\/([^/?#]+)/.exec(u);
+          const geoIp = m ? decodeURIComponent(m[1]) : ip;
+          const g = state.geoByIp[geoIp];
+          if (g) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                ip: geoIp,
+                country: g.country,
+                country_code: g.countryCode,
+                city: g.city,
+                connection: { isp: g.isp }
+              })
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              ip: geoIp,
+              country: 'Türkiye',
+              country_code: 'TR',
+              city: 'İstanbul',
+              connection: { isp: 'Test ISP' }
+            })
+          };
+        }
+        throw new TypeError('Failed to fetch');
+      };
+    })();
+  </script>
+
+  <!-- 2) Test edilen service worker (bağımlılıklarıyla) -->
+  <script src="../extension/countries.js"></script>
+  <script src="../extension/seed-nodes.js"></script>
+  <script src="../extension/background.js"></script>
+
+  <!-- 3) Testler -->
+  <script>
+    (async function () {
+      const out = document.getElementById('out');
+      const lines = [];
+      const mock = window.__mock;
+      let failed = 0;
+
+      function check(cond, msg) {
+        lines.push((cond ? 'PASS ' : 'FAIL ') + msg);
+        if (!cond) failed++;
+        out.textContent = lines.join('\n');
+      }
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      async function waitFor(fn, timeoutMs) {
+        const start = Date.now();
+        while (Date.now() - start < (timeoutMs || 1500)) {
+          if (fn()) return true;
+          await sleep(10);
+        }
+        return fn();
+      }
+
+      function sendMessage(message) {
+        return new Promise((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) { settled = true; reject(new Error('mesaj zaman aşımı')); }
+          }, 4000);
+          const listener = mock.events.message[0];
+          const ret = listener(message, {}, (response) => {
+            if (!settled) { settled = true; clearTimeout(timer); resolve(response); }
+          });
+          if (ret !== true && !settled) {
+            settled = true; clearTimeout(timer); resolve(undefined);
+          }
+        });
+      }
+
+      function callAuth(details) {
+        return new Promise((resolve, reject) => {
+          const listener = mock.events.auth[0];
+          const timer = setTimeout(() => reject(new Error('auth zaman aşımı')), 2000);
+          listener(details, (response) => { clearTimeout(timer); resolve(response); });
+        });
+      }
+
+      function fireAlarm(name) {
+        for (const fn of mock.events.alarm) fn({ name });
+      }
+
+      function xhrText(url) {
+        return new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('GET', url);
+          xhr.onload = () => resolve(xhr.responseText);
+          xhr.onerror = () => reject(new Error('yüklenemedi: ' + url));
+          xhr.send();
+        });
+      }
+
+      try {
+        /* --- 0. Sözdizimi kontrolleri --- */
+        for (const file of ['../extension/popup.js', '../extension/options.js', '../extension/background.js', '../extension/countries.js', '../extension/seed-nodes.js']) {
+          try {
+            const src = await xhrText(file);
+            new Function(src);
+            check(true, 'sözdizimi geçerli: ' + file);
+          } catch (err) {
+            check(false, 'sözdizimi hatası: ' + file + ' -> ' + err.message);
+          }
+        }
+
+        /* --- 1. Başlangıç durumu --- */
+        let res = await sendMessage({ type: 'state' });
+        check(res.ok && Array.isArray(res.state.nodes) && res.state.nodes.length === 0, 'başlangıç: düğüm listesi boş');
+        check(res.state.connected === false && res.state.settings.blockWebrtc === true && res.state.settings.autoFailover === true, 'başlangıç: varsayılan ayarlar');
+
+        /* --- 2. Düğüm kaydetme / doğrulama --- */
+        res = await sendMessage({ type: 'saveNode', node: { name: 'X', host: 'a.example', port: 70000, scheme: 'https' } });
+        check(res.ok === false, 'geçersiz port reddedildi');
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'X', host: 'a.example:0', port: 9443, scheme: 'https' } });
+        check(res.ok === false, 'adres içinde geçersiz port (a.example:0) reddedildi');
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Gömülü Port', host: 'https://a.example:9443/yol?x=1', port: 8443, scheme: 'https', username: 'k', password: 'p' } });
+        check(res.ok && res.state.nodes[0].host === 'a.example' && res.state.nodes[0].port === 9443, 'yapıştırılan adresteki gömülü port ayrıştırıldı (9443)');
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Kullanıcı Bilgili', host: 'k:k@b.example', port: 7443, scheme: 'https' } });
+        check(res.ok && res.state.nodes[1].host === 'b.example' && res.state.nodes[1].port === 7443, 'adresteki kullanıcı:şifre@ kısmı atıldı, port alandan alındı');
+
+        res = await sendMessage({ type: 'deleteNode', id: res.state.nodes[0].id });
+        res = await sendMessage({ type: 'deleteNode', id: res.state.nodes[0].id });
+        check(res.ok && res.state.nodes.length === 0 && res.state.selectedNodeId === null && mock.state.proxy === null, 'geçici düğümler silindi, seçim temiz');
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Sunucu A', host: 'https://a.example/yol', port: 8443, scheme: 'https', username: 'kullanici', password: 'sifre-a' } });
+        check(res.ok && res.state.nodes.length === 1 && res.state.nodes[0].host === 'a.example', 'A kaydedildi, adres temizlendi');
+        check(res.state.selectedNodeId === res.state.nodes[0].id, 'ilk düğüm otomatik seçildi');
+        const idA = res.state.nodes[0].id;
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Sunucu B', host: 'b.example', port: 8443, scheme: 'https', username: 'kullanici', password: 'sifre-b' } });
+        check(res.ok && res.state.nodes.length === 2, 'B kaydedildi');
+        const idB = res.state.nodes[1].id;
+        check(res.state.selectedNodeId === idA, 'yeni düğüm eklenince seçili değişmedi');
+
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Sunucu C', host: 'c.example', port: 443, scheme: 'https', username: 'kullanici', password: 'sifre-c' } });
+        check(res.ok && res.state.nodes.length === 3, 'C kaydedildi');
+        const idC = res.state.nodes[2].id;
+
+        /* --- 3. Bağlanma --- */
+        res = await sendMessage({ type: 'connect', nodeId: idA });
+        check(res.ok === true, 'A sunucusuna bağlanıldı');
+        check(mock.state.proxy && mock.state.proxy.value.mode === 'fixed_servers', 'proxy modu fixed_servers');
+        check(mock.state.proxy.value.rules.singleProxy.scheme === 'https' && mock.state.proxy.value.rules.singleProxy.host === 'a.example' && mock.state.proxy.value.rules.singleProxy.port === 8443, 'singleProxy https a.example:8443');
+        check(mock.state.proxy.value.rules.bypassList.includes('localhost') && mock.state.proxy.value.rules.bypassList.includes('<local>'), 'bypass listesi uygulandı');
+        check(mock.state.webrtc === 'disable_non_proxied_udp', 'WebRTC sızıntı koruması açıldı');
+        check(mock.state.badge.text === 'ON', 'rozet ON');
+        check(mock.state.alarmsCreated.some((a) => a.name === 'tunel-watchdog'), 'watchdog alarmı oluşturuldu');
+
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === true && res.state.selectedNodeId === idA && res.state.lastExit.ip === '203.0.113.1', 'durum: bağlı, seçili A, çıkış IP .1');
+        check(mock.storage.prevWebrtcPolicy === 'default', 'önceki WebRTC politikası yedeklendi');
+
+        /* --- 4. Proxy kimlik doğrulaması --- */
+        let auth = await callAuth({ isProxy: true, challenger: { host: 'a.example', port: 8443 } });
+        check(auth.authCredentials && auth.authCredentials.username === 'kullanici' && auth.authCredentials.password === 'sifre-a', 'proxy auth doğru kimlik bilgilerini döndürdü');
+        auth = await callAuth({ isProxy: true, challenger: { host: 'a.example', port: 9999 } });
+        check(!auth.authCredentials, 'yanlış port için kimlik bilgisi verilmedi');
+        auth = await callAuth({ isProxy: false, challenger: { host: 'a.example', port: 8443 } });
+        check(!auth.authCredentials, 'proxy olmayan istek için kimlik bilgisi verilmedi');
+        auth = await callAuth({ isProxy: true, challenger: { host: 'bilinmeyen.example', port: 8443 } });
+        check(!auth.authCredentials, 'bilinmeyen sunucu için kimlik bilgisi verilmedi');
+
+        /* --- 5. Bağlantı testi (detaylar) --- */
+        res = await sendMessage({ type: 'test' });
+        check(res.ok && res.exit.ip === '203.0.113.1' && res.exit.country === 'Türkiye' && res.exit.countryCode === 'TR' && res.exit.isp === 'Test ISP', 'test: IP, ülke, ISP geldi');
+        check(typeof res.exit.latencyMs === 'number' && res.exit.latencyMs >= 0, 'test: gecikme ölçüldü');
+
+        /* --- 6. Bağlıyken başka sunucuya geçiş başarısız olunca geri dönüş --- */
+        mock.state.failHosts.add('b.example');
+        res = await sendMessage({ type: 'connect', nodeId: idB });
+        check(res.ok === false, 'B sunucusuna bağlanma başarısız oldu');
+        check(mock.state.proxy.value.rules.singleProxy.host === 'a.example', 'başarısızlıkta önceki proxy (A) geri yüklendi');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === true && res.state.selectedNodeId === idA && mock.state.badge.text === 'ON', 'durum A üzerinde bağlı kaldı');
+        mock.state.failHosts.delete('b.example');
+
+        /* --- 7. Bağlantıyı kesme --- */
+        res = await sendMessage({ type: 'disconnect' });
+        check(res.ok && mock.state.proxy === null, 'bağlantı kesildi: proxy temizlendi');
+        check(mock.state.webrtc === 'default', 'WebRTC politikası geri yüklendi');
+        check(mock.state.badge.text === '' && mock.state.alarmsCleared > 0, 'rozet temizlendi, alarm iptal edildi');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === false && res.state.lastExit === null && mock.storage.prevWebrtcPolicy === null, 'durum: bağlı değil, son çıkış temiz');
+
+        /* --- 8. Bağlı değilken başarısız bağlanma --- */
+        mock.state.failHosts.add('a.example');
+        res = await sendMessage({ type: 'connect', nodeId: idA });
+        check(res.ok === false, 'erişilemeyen sunucuya bağlanma başarısız');
+        check(mock.state.proxy === null && mock.state.webrtc === 'default' && mock.state.badge.text === '', 'başarısız bağlanma sonrası her şey geri alındı');
+        mock.state.failHosts.delete('a.example');
+
+        /* --- 9. Watchdog: yedek sunucuya otomatik geçiş --- */
+        res = await sendMessage({ type: 'connect', nodeId: idA });
+        check(res.ok === true, 'watchdog testi için A\'ya bağlanıldı');
+        mock.state.failHosts.add('a.example');
+        fireAlarm('tunel-watchdog');
+        const switched = await waitFor(() => mock.storage.selectedNodeId === idB, 2000);
+        check(switched, 'watchdog: A düşünce B\'ye geçildi');
+        check(mock.state.proxy.value.rules.singleProxy.host === 'b.example' && mock.state.badge.text === 'ON', 'watchdog: proxy B oldu, rozet ON');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === true && res.state.lastError === null && res.state.lastExit.ip === '203.0.113.2', 'watchdog: durum B, hata yok, IP .2');
+        mock.state.failHosts.delete('a.example');
+
+        /* --- 10. Watchdog: tüm sunucular düşükse hata işareti --- */
+        mock.state.failHosts.add('a.example');
+        mock.state.failHosts.add('b.example');
+        mock.state.failHosts.add('c.example');
+        mock.state.badge.text = 'x';
+        const before = mock.state.badge.title;
+        fireAlarm('tunel-watchdog');
+        const errored = await waitFor(() => mock.state.badge.text === '!', 3000);
+        check(errored, 'watchdog: tüm sunucular düşükken rozet ! oldu');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === true && res.state.selectedNodeId === idB && !!res.state.lastError, 'watchdog: bağlı kaldı, B korundu, hata kaydedildi');
+        check(mock.state.proxy.value.rules.singleProxy.host === 'b.example', 'watchdog: özgün proxy (B) geri yüklendi');
+        mock.state.failHosts.clear();
+        fireAlarm('tunel-watchdog');
+        const recovered = await waitFor(() => mock.state.badge.text === 'ON' && mock.storage.lastError === null, 2000);
+        check(recovered, 'watchdog: sunucu düzelince hata temizlendi');
+        void before;
+
+        /* --- 11. Ayarlar: bağlıyken bypass + WebRTC değişikliği --- */
+        res = await sendMessage({ type: 'saveSettings', settings: { bypassList: ['localhost', '*.banka.com.tr'], blockWebrtc: false, autoFailover: false } });
+        check(res.ok, 'ayarlar kaydedildi');
+        check(res.state.settings.blockWebrtc === false && res.state.settings.autoFailover === false, 'ayarlar güncellendi');
+        check(JSON.stringify(mock.state.proxy.value.rules.bypassList) === JSON.stringify(['localhost', '*.banka.com.tr']), 'bypass listesi bağlıyken yeniden uygulandı');
+        check(mock.state.webrtc === 'default', 'WebRTC koruması kapatılınca eski politika geri yüklendi');
+
+        res = await sendMessage({ type: 'saveSettings', settings: { bypassList: [], blockWebrtc: true, autoFailover: true } });
+        check(res.ok && res.state.settings.bypassList.length === 0, 'boş bypass listesi kabul edildi');
+        check(mock.state.webrtc === 'disable_non_proxied_udp' && mock.storage.prevWebrtcPolicy === 'default', 'WebRTC koruması tekrar açıldı, önceki değer yedeklendi');
+
+        /* --- 12. Seçili düğümü düzenleme (bağlıyken) --- */
+        res = await sendMessage({ type: 'saveNode', node: { id: idB, name: 'Sunucu B2', host: 'b.example', port: 9443, scheme: 'https', username: 'kullanici', password: 'yeni-sifre' } });
+        check(res.ok, 'bağlıyken seçili düğüm düzenlendi');
+        check(mock.state.proxy.value.rules.singleProxy.port === 9443, 'düzenlenen düğümün portu proxy ayarına yansıdı');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.selectedNodeId === idB, 'seçili düğüm B olarak kaldı');
+
+        /* --- 13. Bağlıyken seçili düğümü silme --- */
+        res = await sendMessage({ type: 'deleteNode', id: idB });
+        check(res.ok && res.state.connected === false, 'seçili düğüm silinince bağlantı kesildi');
+        check(mock.state.proxy === null && mock.state.webrtc === 'default' && mock.state.badge.text === '', 'silme sonrası proxy/WebRTC/rozet temiz');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.nodes.length === 2 && res.state.selectedNodeId === idA, 'kalan düğümler: A ve C; seçili A');
+
+        /* --- 14. Yedekten içe aktarma --- */
+        res = await sendMessage({ type: 'importData', data: { nodes: [
+          { id: 'x1', name: 'İçe A', host: 'https://a.example/', port: 8443, scheme: 'https', username: 'u', password: 'p' },
+          { id: 'x1', name: 'İçe B', host: 'b.example', port: 8443, scheme: 'https', username: 'u', password: 'p' },
+          { name: 'Bozuk', host: 'kötü adres', port: 8443 }
+        ], settings: { bypassList: ['localhost'], blockWebrtc: false }, selectedNodeId: 'x1' } });
+        check(res.ok && res.state.nodes.length === 2, 'içe aktarma: 2 geçerli düğüm, 1 bozuk atıldı');
+        check(res.state.nodes[0].id === 'x1' && res.state.nodes[1].id !== 'x1', 'içe aktarma: yinelenen kimlik yenilendi');
+        check(res.state.selectedNodeId === 'x1' && res.state.connected === false, 'içe aktarma: seçim korundu, bağlantı kesildi');
+        check(res.state.settings.bypassList.length === 1 && res.state.settings.blockWebrtc === false && res.state.settings.autoFailover === true, 'içe aktarma: ayarlar birleştirildi');
+        check(mock.state.proxy === null && mock.state.webrtc === 'default', 'içe aktarma: proxy/WebRTC temiz');
+
+        /* --- 15. Yeniden başlatmada geri yükleme --- */
+        res = await sendMessage({ type: 'state' });
+        const importA = res.state.nodes[0].id;
+        mock.state.webrtc = 'default';
+        res = await sendMessage({ type: 'saveSettings', settings: { bypassList: ['localhost'], blockWebrtc: true, autoFailover: true } });
+        check(res.ok, 'bağlantı öncesi WebRTC ayarı açıldı');
+        mock.state.webrtc = 'default'; // gerçekçi: cihazda politika henüz uygulanmamış
+        // önce bağlan (state.connected=true, prevWebrtcPolicy 'default' kaydedilmiş olur)
+        res = await sendMessage({ type: 'connect', nodeId: importA });
+        check(res.ok === true, 'yeniden başlatma testi: bağlanıldı');
+        mock.state.webrtc = 'default';
+        mock.state.proxy = null;
+        mock.state.badge.text = '';
+        for (const fn of mock.events.startup) fn();
+        const restored = await waitFor(() => !!mock.state.proxy && mock.state.badge.text === 'ON', 2000);
+        check(restored, 'onStartup: proxy ve rozet geri yüklendi');
+        check(mock.state.proxy.value.rules.singleProxy.host === 'a.example' && mock.state.webrtc === 'disable_non_proxied_udp', 'onStartup: proxy A ve WebRTC koruması uygulandı');
+        check(mock.state.alarmsCreated.length >= 2, 'onStartup: watchdog yeniden kuruldu');
+
+        res = await sendMessage({ type: 'disconnect' });
+        check(res.ok && mock.state.webrtc === 'default' && mock.state.proxy === null, 'son temizlik: bağlantı kesildi');
+
+        /* --- 16. Kurulumda hazır (ücretsiz) proxy listesinin otomatik yüklenmesi --- */
+        for (const k of Object.keys(mock.storage)) delete mock.storage[k];
+        mock.state.proxy = null;
+        mock.state.webrtc = 'default';
+        mock.state.badge.text = '';
+        const seedTotal = Array.isArray(window.TUNEL_SEED) ? window.TUNEL_SEED.length : 0;
+        check(seedTotal >= 20, 'tohum listesi yüklendi (' + seedTotal + ' proxy)');
+
+        for (const fn of mock.events.installed) fn({ reason: 'install' });
+        const seeded = await waitFor(() => Array.isArray(mock.storage.nodes) && mock.storage.nodes.length === seedTotal, 2500);
+        check(seeded, 'onInstalled: hazır proxy listesi otomatik yüklendi');
+
+        res = await sendMessage({ type: 'state' });
+        const autoNodes = res.state.nodes.filter((n) => n.auto);
+        check(autoNodes.length === seedTotal && res.state.nodes.length === seedTotal, 'tüm tohum düğümleri otomatik (auto) işaretli');
+        check(autoNodes.every((n) => n.scheme === 'http' && n.auto === true && /^[A-Z]{2}$/.test(n.countryCode) && typeof n.latencyMs === 'number' && !!n.source), 'otomatik düğümlerde ülke/gecikme/kaynak meta verisi var');
+        const seedCountries = new Set(autoNodes.map((n) => n.countryCode));
+        check(seedCountries.size >= 20, 'hazır listede en az 20 ülke var (' + seedCountries.size + ')');
+
+        const sortedAll = autoNodes.slice().sort((a, b) => a.latencyMs - b.latencyMs);
+        const fastest = sortedAll[0];
+        check(res.state.selectedNodeId === fastest.id, 'kurulumda en hızlı hazır proxy seçildi');
+        check(!!res.state.seededAt && !!res.state.seedVersion && res.state.seedVersion === window.TUNEL_SEED_META.generatedAt, 'tohumlama zamanı ve sürümü kaydedildi');
+
+        const nlNodes = autoNodes.filter((n) => n.countryCode === 'NL').sort((a, b) => a.latencyMs - b.latencyMs);
+        const nlFast = nlNodes[0];
+        const nlSlow = nlNodes[nlNodes.length - 1];
+        check(nlNodes.length >= 2 && nlFast && nlFast.name === 'Hollanda — Utrecht', 'otomatik düğüm adı Türkçe ülke + şehir: ' + (nlFast ? nlFast.name : ''));
+        const deSeed = autoNodes.find((n) => n.countryCode === 'DE');
+        check(deSeed && deSeed.name.indexOf('Almanya') === 0, 'Almanya düğümü Türkçe adlandırıldı (' + (deSeed ? deSeed.name : '') + ')');
+
+        const again = await window.applySeed(false);
+        check(again.ok && again.seeded === 0 && again.state.nodes.length === seedTotal, 'ikinci kez tohumlama yinelenen düğüm eklemedi');
+
+        // Service worker açılışı (onInstalled gelmeden): boş listede tohumlar, dolu listeye dokunmaz
+        for (const k of Object.keys(mock.storage)) delete mock.storage[k];
+        await window.ensureSeededOnBoot();
+        res = await sendMessage({ type: 'state' });
+        check(res.state.nodes.length === seedTotal && res.state.nodes.filter((n) => n.auto).length === seedTotal && !!res.state.seededAt, 'SW açılışı: onInstalled gelmeden boş listeye hazır proxy\'ler yüklendi');
+        const bootSelected = res.state.selectedNodeId;
+        await window.ensureSeededOnBoot();
+        res = await sendMessage({ type: 'state' });
+        check(res.state.nodes.length === seedTotal && res.state.selectedNodeId === bootSelected, 'SW açılışı: zaten tohumlanmış listeye tekrar eklemedi');
+
+        /* --- 17. Otomatik proxy bağlantısı: aynı ülkeden yedek ve deneme sınırı --- */
+        mock.state.failHosts.add(nlSlow.host);
+        res = await sendMessage({ type: 'connect', nodeId: nlSlow.id });
+        check(res.ok === true && res.switchedTo === nlFast.id, 'otomatik proxy yanıt vermeyince aynı ülkedeki diğer otomatik proxy denendi');
+        check(mock.state.proxy && mock.state.proxy.value.rules.singleProxy.host === nlFast.host && mock.state.proxy.value.rules.singleProxy.port === nlFast.port, 'aynı ülkedeki yedek proxy uygulandı');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.connected === true && res.state.selectedNodeId === nlFast.id && res.state.lastError === null, 'durum: bağlı, seçili NL yedeği');
+        mock.state.failHosts.delete(nlSlow.host);
+
+        const slowNode = res.state.nodes.find((n) => n.id === nlSlow.id);
+        const cands = window.failoverCandidates(res.state, slowNode, 4);
+        check(cands.length === 4 && cands[0].id === nlFast.id && cands.every((n) => n.auto === true), 'yedek aday sırası: aynı ülke ilk, liste 4 ile sınırlı');
+
+        res = await sendMessage({ type: 'disconnect' });
+        check(res.ok && mock.state.proxy === null, 'otomatik bağlantı testi sonrası bağlantı kesildi');
+
+        for (const n of autoNodes) mock.state.failHosts.add(n.host);
+        mock.state.lastFetchUrls.length = 0;
+        res = await sendMessage({ type: 'connect', nodeId: nlFast.id });
+        const tries = mock.state.lastFetchUrls.filter((u) => u.indexOf('api.ipify.org') !== -1).length;
+        check(res.ok === false && tries === 4, 'başarısız otomatik bağlanmada 1 + 3 deneme sınırı (' + tries + ')');
+        check(typeof res.error === 'string' && res.error.indexOf('Sunucuları Yenile') !== -1, 'başarısız otomatik bağlanmada yenileme önerisi gösterildi');
+        check(mock.state.proxy === null && mock.state.webrtc === 'default', 'başarısız otomatik bağlanmada proxy/WebRTC temizlendi');
+        mock.state.failHosts.clear();
+
+        /* --- 18. Watchdog: otomatik proxy düşünce aynı ülkeden yedeğe geçiş --- */
+        res = await sendMessage({ type: 'connect', nodeId: nlSlow.id });
+        check(res.ok === true && res.state.selectedNodeId === nlSlow.id, 'watchdog testi: NL yavaş düğüme bağlanıldı');
+        mock.state.failHosts.add(nlSlow.host);
+        fireAlarm('tunel-watchdog');
+        const moved = await waitFor(() => mock.storage.selectedNodeId === nlFast.id, 2500);
+        check(moved, 'watchdog: otomatik proxy düşünce aynı ülkedeki yedeğe geçildi');
+        check(mock.state.badge.text === 'ON' && mock.state.proxy.value.rules.singleProxy.host === nlFast.host, 'watchdog: yeni proxy uygulandı, rozet ON');
+        mock.state.failHosts.clear();
+        res = await sendMessage({ type: 'disconnect' });
+        check(res.ok && mock.state.proxy === null, 'watchdog sonrası bağlantı kesildi');
+
+        /* --- 19. Sunucuları Yenile: tarama, birleştirme, seçim koruma --- */
+        res = await sendMessage({ type: 'saveNode', node: { name: 'Kendi Sunucum', host: 'a.example', port: 8443, scheme: 'https', username: 'u', password: 'p' } });
+        check(res.ok && res.state.nodes.length === seedTotal + 1, 'elle eklenen sunucu tohumların yanına eklendi');
+        const manualId = res.state.nodes.find((n) => !n.auto).id;
+        res = await sendMessage({ type: 'setSelected', nodeId: manualId });
+        check(res.ok && res.state.selectedNodeId === manualId, 'elle eklenen sunucu seçildi');
+
+        mock.state.geoByIp = {
+          '198.51.100.11': { countryCode: 'DE', country: 'Germany', city: 'Frankfurt', isp: 'Test DE 1' },
+          '198.51.100.12': { countryCode: 'DE', country: 'Germany', city: 'Berlin', isp: 'Test DE 2' },
+          '198.51.100.13': { countryCode: 'DE', country: 'Germany', city: 'Münih', isp: 'Test DE 3' },
+          '198.51.100.14': { countryCode: 'DE', country: 'Germany', city: 'Hamburg', isp: 'Test DE 4' },
+          '198.51.100.15': { countryCode: 'FR', country: 'France', city: 'Paris', isp: 'Test FR' },
+          '198.51.100.16': { countryCode: 'SG', country: 'Singapore', city: 'Singapore', isp: 'Test SG' },
+          '198.51.100.17': { countryCode: 'GB', country: 'United Kingdom', city: 'London', isp: 'Test GB' }
+        };
+        mock.state.scanProxies = [
+          { ip: 's1.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'DE', hosting: false } },
+          { ip: 's2.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'DE', hosting: false } },
+          { ip: 's3.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'DE', hosting: false } },
+          { ip: 's4.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'DE', hosting: false } },
+          { ip: 's5.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'FR', hosting: false } },
+          { ip: 's6.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'SG', hosting: false } },
+          { ip: 's7.example', port: 8080, ssl: true, uptime: 95, ip_data: { countryCode: 'GB', hosting: false } }
+        ];
+        for (const n of autoNodes) mock.state.failHosts.add(n.host); // eski tohumlar artık ölü
+        mock.state.failHosts.add('s7.example'); // biri çalışmıyor
+
+        res = await sendMessage({ type: 'refreshNodes' });
+        check(res.ok === true && res.started === true, 'Sunucuları Yenile taraması başlatıldı');
+        const scanDone = await waitFor(() => mock.storage.scan && mock.storage.scan.running === false && mock.storage.scan.phase === 'done', 8000);
+        check(scanDone, 'tarama tamamlandı (durum: done)');
+        res = await sendMessage({ type: 'state' });
+        const scanResult = res.state.scan;
+        check(scanResult && scanResult.found === 5 && scanResult.tested >= 7, 'tarama 5 çalışan proxy buldu ve adayları test etti (tested: ' + (scanResult ? scanResult.tested : '?') + ')');
+        const afterScan = res.state.nodes;
+        check(afterScan.some((n) => n.id === manualId && !n.auto), 'tarama elle eklenen sunucuyu korudu');
+        check(res.state.selectedNodeId === manualId, 'tarama elle eklenen seçimi korudu');
+        const newAuto = afterScan.filter((n) => n.auto);
+        check(newAuto.length === 5 && newAuto.every((n) => n.source === 'ps-elite'), 'eski tohumlar yenileriyle değiştirildi (5 otomatik)');
+        check(newAuto.filter((n) => n.countryCode === 'DE').length === 3 && newAuto.some((n) => n.countryCode === 'FR') && newAuto.some((n) => n.countryCode === 'SG'), 'ülke başına en fazla 3 proxy kuralı uygulandı (DE: 3, FR, SG)');
+        const de1 = newAuto.find((n) => n.host === 's1.example');
+        check(de1 && de1.name === 'Almanya — Frankfurt' && de1.countryCode === 'DE' && de1.city === 'Frankfurt' && de1.isp === 'Test DE 1' && typeof de1.latencyMs === 'number', 'yeni proxy konumu Türkçe adlandırıldı ve meta verileri geldi');
+        check(!afterScan.some((n) => n.host === 's7.example'), 'çalışmayan aday listeye eklenmedi');
+        check(mock.state.proxy === null && res.state.connected === false, 'tarama sonrası proxy temiz ve bağlantı kapalı');
+
+        /* --- 20. Taramayı iptal etme --- */
+        let releaseGate;
+        mock.state.scanFetchGate = new Promise((r) => { releaseGate = r; });
+        res = await sendMessage({ type: 'refreshNodes' });
+        check(res.ok === true && res.started === true, 'ikinci tarama başlatıldı');
+        res = await sendMessage({ type: 'cancelRefresh' });
+        check(res.ok && res.state.scan && res.state.scan.cancelling === true, 'iptal isteği işaretlendi');
+        releaseGate();
+        mock.state.scanFetchGate = null;
+        const cancelled = await waitFor(() => mock.storage.scan && mock.storage.scan.running === false, 5000);
+        check(cancelled && mock.storage.scan.cancelled === true && typeof mock.storage.scan.error === 'string' && mock.storage.scan.error.indexOf('iptal') !== -1, 'iptal edilen tarama iptal olarak raporlandı');
+        res = await sendMessage({ type: 'state' });
+        check(res.state.nodes.some((n) => n.id === manualId) && res.state.nodes.filter((n) => n.auto).length === 5, 'iptal edilen tarama mevcut listeyi bozmadı');
+        mock.state.failHosts.clear();
+
+        /* --- 21. Bağlıyken yenileme engellenir --- */
+        res = await sendMessage({ type: 'connect', nodeId: manualId });
+        check(res.ok === true, 'elle eklenen sunucuya bağlanıldı');
+        res = await sendMessage({ type: 'refreshNodes' });
+        check(res.ok === false && typeof res.error === 'string' && /nce ba/.test(res.error), 'bağlıyken Sunucuları Yenile reddedildi');
+        res = await sendMessage({ type: 'disconnect' });
+        check(res.ok && mock.state.proxy === null, 'bağlantı kesildi');
+
+        /* --- 22. Ölü (eski) tarama kaydı yok sayılır; yeni tarama çalışır --- */
+        await chrome.storage.local.set({ scan: { running: true, phase: 'test', startedAt: Date.now() - 130000, updatedAt: Date.now() - 120000, tested: 1, total: 10, found: 0 } });
+        res = await sendMessage({ type: 'state' });
+        check(res.ok && res.state.scan === null, '45 saniyeden eski çalışan tarama durumu yok sayıldı');
+
+        mock.state.scanProxies = [];
+        res = await sendMessage({ type: 'refreshNodes' });
+        check(res.ok === true && res.started === true, 'ölü tarama kaydı yeni taramayı engellemedi');
+        const done2 = await waitFor(() => mock.storage.scan && mock.storage.scan.running === false && mock.storage.scan.phase === 'done', 8000);
+        res = await sendMessage({ type: 'state' });
+        check(done2 && res.state.scan.found === 5 && res.state.nodes.filter((n) => n.auto).length === 5 && res.state.nodes.some((n) => n.id === manualId), 'yeni aday olmasa da çalışan otomatik proxy\'ler yeniden testte korundu');
+        mock.state.geoByIp = {};
+        mock.state.scanProxies = [];
+        mock.state.failHosts.clear();
+      } catch (err) {
+        check(false, 'beklenmeyen hata: ' + (err && err.stack ? err.stack : err));
+      }
+
+      lines.push('');
+      lines.push(failed === 0 ? 'TÜM TESTLER GEÇTİ (' + (lines.length - 1) + ' kontrol)' : failed + ' TEST BAŞARISIZ');
+      out.textContent = lines.join('\n');
+      document.title = failed === 0 ? 'ALL PASS' : 'FAIL';
+      window.__done = true;
+    })();
+  </script>
+</body>
+</html>

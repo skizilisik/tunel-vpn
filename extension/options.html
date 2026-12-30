@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tünel — Ayarlar</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header class="page-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/>
+            <path d="M9.5 12.2l1.8 1.8 3.4-3.8"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Tünel <span>Ayarlar</span></h1>
+          <p class="page-sub">Kişisel proxy sunucularınızı ve bağlantı tercihlerinizi yönetin.</p>
+        </div>
+      </div>
+      <div class="privacy-badge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+        </svg>
+        <span>Tüm veriler yalnızca bu tarayıcıda</span>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="panel" aria-labelledby="nodes-title">
+        <div class="panel-head">
+          <div class="panel-head-row">
+            <div>
+              <h2 id="nodes-title">Sunucular</h2>
+              <p class="panel-desc">Hazır ücretsiz proxy'ler ülkeye göre gruplanmış olarak otomatik yüklenir; kendi gost HTTPS sunucunuzu da ekleyebilirsiniz. Bağlı değilken <strong>Hazır Sunucuları Yenile</strong> ile güncel çalışan proxy'ler taranır.</p>
+            </div>
+            <div class="panel-head-actions">
+              <button id="nodes-scan-btn" class="btn btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                <span id="nodes-scan-btn-text">Hazır Sunucuları Yenile</span>
+              </button>
+            </div>
+          </div>
+          <div id="nodes-scan-box" class="scan-box" hidden aria-live="polite">
+            <div class="scan-head">
+              <span class="scan-spinner" aria-hidden="true"></span>
+              <span id="nodes-scan-text" class="scan-text">Sunucular taranıyor…</span>
+              <button id="nodes-scan-cancel" class="link-btn" type="button">İptal</button>
+            </div>
+            <div class="scan-bar" aria-hidden="true"><div id="nodes-scan-fill" class="scan-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="nodes-layout">
+          <div class="nodes-col">
+            <div id="node-list" class="node-list"></div>
+            <div id="node-empty" class="empty-card" hidden>
+              <div class="empty-title">Henüz sunucu yok</div>
+              <p class="empty-text">Hazır ücretsiz proxy'leri bulmak için yukarıdaki <strong>Hazır Sunucuları Yenile</strong> düğmesine basın ya da kendi gost sunucunuzu sağdaki formdan ekleyin. Sunucu tarafı kurulumu için proje klasöründeki <code>server/README.md</code> dosyasına bakın.</p>
+            </div>
+          </div>
+
+          <div class="form-card">
+            <h3 id="form-title">Yeni Sunucu</h3>
+            <form id="node-form" novalidate>
+              <input type="hidden" id="node-id">
+
+              <div class="field">
+                <label for="node-name">Sunucu adı</label>
+                <input id="node-name" type="text" maxlength="80" placeholder="Örn. Ev Sunucusu — Almanya" autocomplete="off">
+              </div>
+
+              <div class="field-row">
+                <div class="field grow">
+                  <label for="node-host">Sunucu adresi</label>
+                  <input id="node-host" type="text" maxlength="253" placeholder="vpn.alanadiniz.com" autocomplete="off" spellcheck="false" required>
+                </div>
+                <div class="field port">
+                  <label for="node-port">Port</label>
+                  <input id="node-port" type="number" min="1" max="65535" value="8443" inputmode="numeric" required>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="node-scheme">Proxy türü</label>
+                <select id="node-scheme">
+                  <option value="https">HTTPS (önerilen — TLS şifreli)</option>
+                  <option value="http">HTTP (şifresiz — önerilmez)</option>
+                  <option value="socks5">SOCKS5 (şifresiz — önerilmez)</option>
+                  <option value="socks4">SOCKS4 (şifresiz — önerilmez)</option>
+                </select>
+                <p class="hint">Sunucuda gost kurulumu HTTPS (http+tls) kullanır. Diğer türler yalnızca farklı türde bir proxy sunucunuz varsa işe yarar.</p>
+              </div>
+
+              <div class="field-row">
+                <div class="field grow">
+                  <label for="node-username">Kullanıcı adı</label>
+                  <input id="node-username" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="proxy kullanıcı adı">
+                </div>
+                <div class="field grow">
+                  <label for="node-password">Şifre</label>
+                  <div class="password-wrap">
+                    <input id="node-password" type="password" maxlength="256" autocomplete="new-password" placeholder="proxy şifresi">
+                    <button id="toggle-pass" class="mini-btn" type="button" aria-label="Şifreyi göster">Göster</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="hint">Kullanıcı adı ve şifre, sunucudaki <code>gost.yml</code> dosyasındaki değerlerle aynı olmalı.</p>
+
+              <div id="node-form-error" class="form-error" hidden role="alert"></div>
+
+              <div class="form-actions">
+                <button id="save-node-btn" class="btn btn-primary" type="submit">Sunucuyu Kaydet</button>
+                <button id="cancel-edit-btn" class="btn btn-ghost" type="button" hidden>Vazgeç</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel" aria-labelledby="settings-title">
+          <h2 id="settings-title">Bağlantı Ayarları</h2>
+          <p class="panel-desc">Bağlantı davranışını kişiselleştirin.</p>
+
+          <form id="settings-form">
+            <div class="field">
+              <label for="bypass-list">Proxy kullanmayacak adresler</label>
+              <textarea id="bypass-list" rows="5" spellcheck="false" placeholder="localhost&#10;127.0.0.1&#10;<local>&#10;*.banka.com.tr"></textarea>
+              <p class="hint">Her satıra bir kural yazın. <code>localhost</code>, <code>127.0.0.1</code> ve <code>&lt;local&gt;</code> yerel adresleri doğrudan bağlar; <code>*.ornek.com</code> gibi joker karakterler kullanabilirsiniz.</p>
+            </div>
+
+            <label class="check-row">
+              <input id="block-webrtc" type="checkbox">
+              <span>
+                <span class="check-title">WebRTC sızıntısını engelle</span>
+                <span class="check-desc">Bağlıyken sitelerin gerçek IP'nizi WebRTC üzerinden öğrenmesini engeller. Tarayıcı içi görüntülü görüşmeler bu ayardan etkilenebilir; ayrı bir Chrome profili kullanabilirsiniz.</span>
+              </span>
+            </label>
+
+            <label class="check-row">
+              <input id="auto-failover" type="checkbox">
+              <span>
+                <span class="check-title">Bağlantı koparsa yedek sunucuya geç</span>
+                <span class="check-desc">Her dakika yapılan bağlantı testi başarısız olursa listedeki diğer sunucular sırayla denenir ve çalışan ilk sunucuya geçilir.</span>
+              </span>
+            </label>
+
+            <div class="form-actions">
+              <button id="save-settings-btn" class="btn btn-primary" type="submit">Ayarları Kaydet</button>
+            </div>
+          </form>
+        </section>
+
+        <div class="side-col">
+          <section class="panel" aria-labelledby="backup-title">
+            <h2 id="backup-title">Yedekleme</h2>
+            <p class="panel-desc">Sunucu listenizi ve ayarlarınızı JSON dosyası olarak dışa veya içe aktarın.</p>
+
+            <div class="backup-actions">
+              <button id="export-btn" class="btn btn-secondary" type="button">Yedeği İndir (JSON)</button>
+              <label class="btn btn-secondary file-btn" for="import-file">Yedekten Yükle
+                <input id="import-file" type="file" accept="application/json,.json" hidden>
+              </label>
+            </div>
+
+            <p class="hint warn-hint">Yedek dosyası proxy şifrelerinizi düz metin olarak içerir. Yalnızca güvendiğiniz bir yerde saklayın. İçe aktarma mevcut listenizi ve ayarlarınızı değiştirir; etkin bağlantı kesilir.</p>
+          </section>
+
+          <section class="panel note-panel" aria-label="Bilgi">
+            <div class="note">
+              <strong>Bu bir VPN değildir.</strong> Eklenti yalnızca Chrome trafiğini (HTTP/HTTPS/WebSocket) proxy üzerinden yönlendirir; diğer uygulamalar etkilenmez. Kendi HTTPS proxy'nizde tarayıcı ile sunucu arasındaki bağlantı TLS ile şifrelenir.
+            </div>
+            <div class="note warn-note">
+              <strong>Hazır (ücretsiz) proxy'ler üçüncü taraflara aittir.</strong> Sahipleri bağlantınızı görebilir, düz HTTP sitelerini izleyebilir veya değiştirebilir. HTTPS siteler uçtan uca şifreli kalır. Bankacılık, e-posta ve hassas hesaplarda kendi sunucunuzu kullanın. Ücretsiz proxy'ler zamanla kapanabilir; <strong>Hazır Sunucuları Yenile</strong> ile yeni çalışanları bulabilirsiniz.
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="page-footer">Tünel — Kişisel Proxy · v1.1.0 · Reklamsız, takip yok, hesap yok.</footer>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+  <script src="countries.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
