@@ -1,0 +1,61 @@
+name: release
+
+# v* ile etiketlenen surumlerde eklentiyi ZIP'leyip GitHub Release'e yukler.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Yayinlanacak etiket (ornek v1.2.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Surumu belirle
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Manifest surumuyle dogrula
+        run: |
+          MAN_VER=$(grep -o '"version": *"[^"]*"' extension/manifest.json | head -1 | sed 's/.*"\([0-9][^"]*\)"/\1/')
+          echo "manifest version: $MAN_VER"
+          test "$MAN_VER" = "${{ steps.ver.outputs.version }}"
+
+      - name: Eklentiyi ZIP'le
+        run: |
+          mkdir -p dist
+          cd extension
+          zip -r "../dist/tunel-vpn-${{ steps.ver.outputs.tag }}.zip" . \
+            -x '*.DS_Store' -x '*.map'
+          cd ..
+          ls -la dist
+
+      - name: Release olustur / yukle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/tunel-vpn-$TAG.zip" --clobber
+          else
+            gh release create "$TAG" \
+              --title "Tunel $TAG" \
+              --generate-notes \
+              "dist/tunel-vpn-$TAG.zip"
+          fi
