@@ -1,7 +1,9 @@
 # Tunel - ucretsiz HTTP proxy tarayicisi
 # Acik kaynak listelerden (ProxyScrape v4, proxifly, monosans) adaylari indirir,
 # bu makineden HTTPS CONNECT (api.ipify.org) ile gercekten calisanlari paralel test
-# eder ve ulke/gecikme bilgisiyle JSON olarak yazar. Ciktisi extension/seed-nodes.js
+# eder; ayrica google.com/generate_204 ve cloudflare.com uzerinden TLS sertifikasinin
+# gercek oldugunu dogrular (HTTPS trafigini kendi sertifikasiyla kesen/MITM proxy'ler
+# elenir). Ulke/gecikme bilgisiyle JSON olarak yazar. Ciktisi extension/seed-nodes.js
 # dosyasini uretmek icin kullanilir.
 #
 # Kullanim:
@@ -65,9 +67,33 @@ public static class TunelProxyScanner {
         var text = await client.GetStringAsync(url).ConfigureAwait(false);
         var m = Regex.Match(text, "\"ip\"\\s*:\\s*\"([^\"]+)\"");
         if (m.Success) {
-          r.ip = m.Groups[1].Value;
-          r.ok = true;
-          r.ms = sw.ElapsedMilliseconds;
+          // TLS butunlugu: buyuk sitelere sertifika dogrulamasiyla baglanilabiliyor mu?
+          // MITM proxy'ler kendi (guvenilmeyen) sertifikalarini sundugu icin burada hata verir.
+          bool tlsOk = false;
+          string tlsErr = null;
+          string[] checks = new string[] {
+            "https://www.google.com/generate_204",
+            "https://www.cloudflare.com/cdn-cgi/trace"
+          };
+          foreach (var checkUrl in checks) {
+            try {
+              using (var resp = await client.GetAsync(checkUrl).ConfigureAwait(false)) {
+                int code = (int)resp.StatusCode;
+                if (code >= 200 && code < 400) { tlsOk = true; break; }
+                tlsErr = "HTTP " + code;
+              }
+            } catch (Exception ex) {
+              tlsErr = ex.GetBaseException().Message;
+            }
+          }
+          if (!tlsOk) {
+            r.error = "TLS dogrulanamadi (MITM olabilir): " + (tlsErr ?? "");
+            if (r.error.Length > 120) r.error = r.error.Substring(0, 120);
+          } else {
+            r.ip = m.Groups[1].Value;
+            r.ok = true;
+            r.ms = sw.ElapsedMilliseconds;
+          }
         } else {
           r.error = "unexpected body";
         }
