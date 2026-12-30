@@ -296,3 +296,48 @@ Oracle'da instance'ı silmek için *Compute → Instances → instance → Termi
 - Proxy portunu (8443) standart dışı bir portla değiştirmek isterseniz `PORT=...` ile kurabilirsiniz; güvenlik Basic Auth + TLS'e dayanır, portu gizlemek güvenlik önlemi değildir.
 - Bu sunucu yalnızca sizin kullanımınız içindir; kimlik bilgilerini paylaşmayın. Gost'un erişim günlüğü tutmadığını unutmayın; kendi trafik kayıtlarınızı tutmak isterseniz gost'un logger ayarlarını ayrıca inceleyebilirsiniz.
 - Sunucuyu güncel tutun: `sudo apt-get update && sudo apt-get upgrade -y` (gost ikilisi bundan etkilenmez; güncellemek için `GOST_VERSION=...` veya en son sürümle `install.sh` tekrar çalıştırılabilir).
+
+---
+
+## 9. İkinci sunucu (otomatik yedek)
+
+Eklentinin yedek/failover özelliği için farklı bir bölgede ikinci bir sunucu açmak en iyi yöntemdir:
+
+1. İkinci bir VPS/Instance alın (örneğin birincisi Frankfurt ise ikincisi Amsterdam veya ABD).
+2. Bu dosyadaki 1–3. adımları ikinci sunucu için tekrarlayın (farklı alan adı veya aynı alan adının ikinci bir A kaydı; örn. `vpn2.alanadiniz.com`).
+3. Eklenti Ayarlar → **Yeni Sunucu** ile ikinci sunucuyu da ekleyin.
+4. **Bağlantı koparsa yedek sunucuya geç** seçeneğinin açık olduğundan emin olun (varsayılan açık).
+
+Eklenti bağlıyken dakikada bir çıkış IP'sini kontrol eder; birinci sunucu düşerse listedeki diğer sunucular sırayla denenir ve çalışan ilk sunucuya geçilir. Hazır ücretsiz proxy'lerde ise yedek seçiminde önce aynı ülke, sonra diğer ülkeler gecikmeye göre denenir.
+
+---
+
+## 10. Alternatif: Xray + VLESS + REALITY (derin paket incelemesine karşı)
+
+Bazı ağlar/ülkeler standart HTTPS proxy el sıkışmasını tespit edip engelleyebilir. Bu durumda REALITY, bağlantıyı gerçek bir büyük siteye (varsayılan `www.microsoft.com`) normal TLS ziyareti gibi gösterir.
+
+### Sunucu kurulumu
+
+```bash
+sudo bash server/install-xray.sh
+# veya parametrelerle:
+sudo PORT=443 REALITY_DOMAIN=www.microsoft.com bash server/install-xray.sh
+```
+
+Betik Xray-core'u kurar, UUID/x25519 anahtarları/shortId üretir, REALITY yapılandırmasını yazar, 443/tcp güvenlik duvarı kurallarını ekler ve bitiminde bir `vless://...` bağlantı bağlantısı ile QR çıktısı verir. Oracle VCN Security List'te de **443/tcp**'yi açmayı unutmayın.
+
+### İstemci (bu eklentiyle kullanım)
+
+Chrome eklentisi Xray'i kendi içinde çalıştıramaz; yerelde bir Xray/SOCKS köprüsü gerekir:
+
+1. [Xray-core](https://github.com/XTLS/Xray-core/releases) Windows sürümünü indirip bir klasöre çıkarın (veya v2rayN/NekoBox gibi bir istemci kullanın).
+2. `server/xray-client-config.example.json` dosyasını `config.json` olarak kopyalayıp içindeki `SUNUCU_IP`, `UUID`, `PUBLIC_KEY`, `SHORT_ID` alanlarını sunucu betiğinin çıktısıyla doldurun.
+3. Aynı klasörde çalıştırın: `xray.exe run -c config.json` → yerelde `127.0.0.1:10808` SOCKS5 kapısı açılır.
+4. Eklenti → Ayarlar → Yeni Sunucu:
+   - Tür: **SOCKS5**
+   - Adres: `127.0.0.1`
+   - Port: `10808`
+   - Kullanıcı adı/şifre: boş
+5. Popup'tan bu düğümü seçip Bağlan'a basın. Chrome trafiği yerel SOCKS köprüsü üzerinden REALITY tüneline girer.
+
+> Not: REALITY sunucusu 443 kullandığı için aynı makinede gost HTTPS proxy'si için 8443 kullanmaya devam edebilirsiniz; iki servis farklı portlarda birlikte çalışabilir. Yerel Xray istemcisini başlangıçta otomatik çalıştırmak için Windows'ta bir Görev Zamanlayıcı görevi oluşturabilirsiniz.
