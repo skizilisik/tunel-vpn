@@ -25,7 +25,9 @@ if (typeof importScripts === 'function') {
 const DEFAULT_SETTINGS = {
   bypassList: ['localhost', '127.0.0.1', '<local>'],
   blockWebrtc: true,
-  autoFailover: true
+  autoFailover: true,
+  autoUpdateSeed: true,
+  checkAppUpdates: true
 };
 
 const STORAGE_DEFAULTS = {
@@ -39,11 +41,20 @@ const STORAGE_DEFAULTS = {
   seededAt: null,
   seedVersion: null,
   autoUpdatedAt: null,
+  autoOrigin: null,
+  updateInfo: null,
   scan: null
 };
 
 const IP_CHECK_URL = 'https://api.ipify.org?format=json';
 const IP_INFO_URL = 'https://ipwho.is/';
+/* Proxy'nin HTTPS trafiğini kendi sertifikasıyla kesip kesmediğini (MITM) anlamak için
+ * sertifika doğrulaması açık olan büyük sitelere istek atılır. Bu adresler CORS'a
+ * takılmasın diye mode:'no-cors' kullanılır; sertifika geçersizse istek doğrudan reddedilir. */
+const TLS_CHECK_URLS = [
+  'https://www.google.com/generate_204',
+  'https://www.cloudflare.com/cdn-cgi/trace'
+];
 const PROBE_TIMEOUT_MS = 7000;
 const DETAILS_TIMEOUT_MS = 8000;
 const WATCHDOG_ALARM = 'tunel-watchdog';
@@ -59,6 +70,18 @@ const SCAN_MAX_CANDIDATES = 24;            // taranacak en fazla aday
 const SCAN_MAX_RESULTS = 24;               // kaydedilecek en fazla çalışan proxy
 const SCAN_MAX_PER_COUNTRY = 3;            // ülke başına en fazla proxy (çeşitlilik için)
 const SCAN_STALE_MS = 45000;               // bu süredir güncellenmeyen "running" tarama ölü sayılır
+
+/* GitHub üzerinden otomatik güncelleme (hazır proxy listesi ve sürüm denetimi) */
+const GITHUB_REPO = 'skizilisik/tunel-vpn';
+const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/' + GITHUB_REPO + '/main';
+const REMOTE_SEED_URL = GITHUB_RAW_BASE + '/extension/seed-nodes.json';
+const REMOTE_MANIFEST_URL = GITHUB_RAW_BASE + '/extension/manifest.json';
+const GITHUB_LATEST_RELEASE_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
+const GITHUB_RELEASES_URL = 'https://github.com/' + GITHUB_REPO + '/releases';
+const UPDATE_ALARM = 'tunel-update-check';
+const UPDATE_INTERVAL_MIN = 360;           // 6 saatte bir
+const UPDATE_STARTUP_THROTTLE_MS = 6 * 60 * 60 * 1000;
+const REMOTE_SEED_MIN_VALID = 8;            // uzaktan gelen liste bundan azsa hatalı sayılır
 const SCAN_SOURCES = [
   {
     name: 'ps-elite',
@@ -226,7 +249,9 @@ function normalizeSettings(input) {
   return {
     bypassList,
     blockWebrtc: s.blockWebrtc !== false,
-    autoFailover: s.autoFailover !== false
+    autoFailover: s.autoFailover !== false,
+    autoUpdateSeed: s.autoUpdateSeed !== false,
+    checkAppUpdates: s.checkAppUpdates !== false
   };
 }
 
@@ -247,6 +272,8 @@ async function getState() {
     seedVersion: raw.seedVersion || null,
     seededAt: raw.seededAt || null,
     autoUpdatedAt: raw.autoUpdatedAt || null,
+    autoOrigin: raw.autoOrigin || null,
+    updateInfo: raw.updateInfo && typeof raw.updateInfo === 'object' ? raw.updateInfo : null,
     scan
   };
 }
@@ -429,9 +456,47 @@ async function probeExit(timeoutMs) {
   return { ip: String(data.ip), ms: Date.now() - started };
 }
 
-async function probeExitSafe(timeoutMs) {
+async function tlsCheckOne(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const sep = url.indexOf('?') === -1 ? '?' : '&';
   try {
-    const data = await probeExit(timeoutMs);
+    const res = await fetch(url + sep + '_tunel=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), {
+      method: 'GET',
+      mode: 'no-cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'follow',
+      signal: controller.signal
+    });
+    return !!(res && (res.type === 'opaque' || res.ok || res.status === 204 || res.status === 200));
+  } catch (_) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Proxy üzerinden büyük bir HTTPS sitesine sertifika doğrulamasıyla ulaşılabiliyor mu?
+ *  Araya girip kendi (güvenilmeyen) sertifikasını sunan proxy'lerde fetch hata verir. */
+async function checkTlsIntegrity(timeoutMs) {
+  const t = timeoutMs || PROBE_TIMEOUT_MS;
+  const results = await Promise.all(TLS_CHECK_URLS.map((u) => tlsCheckOne(u, t)));
+  return results.some(Boolean);
+}
+
+async function probeExitSafe(timeoutMs) {
+  const t = timeoutMs || PROBE_TIMEOUT_MS;
+  try {
+    const data = await probeExit(t);
+    const tlsOk = await checkTlsIntegrity(t);
+    if (!tlsOk) {
+      return {
+        ok: false,
+        tlsError: true,
+        error: 'Bu proxy HTTPS trafiğine müdahale ediyor (güvenilmeyen sertifika). Güvenli olmadığı için kullanılmadı.'
+      };
+    }
     return { ok: true, ip: data.ip, ms: data.ms };
   } catch (err) {
     return { ok: false, error: friendlyNetworkError(err) };
@@ -516,30 +581,7 @@ async function handleAuthRequired(details) {
 
 function buildSeedNodes() {
   const seed = Array.isArray(self.TUNEL_SEED) ? self.TUNEL_SEED : [];
-  const out = [];
-  const seen = new Set();
-  for (const item of seed) {
-    if (!item) continue;
-    const node = normalizeNode({
-      id: autoNodeId(item.host, item.port),
-      host: item.host,
-      port: item.port,
-      scheme: item.scheme || 'http',
-      auto: true,
-      name: item.name || autoNodeName(item.countryCode, item.country, item.city, item.host),
-      countryCode: item.countryCode,
-      country: item.country,
-      city: item.city,
-      isp: item.isp,
-      latencyMs: item.latencyMs,
-      source: item.source || 'seed'
-    }, false);
-    if (!node || seen.has(node.id)) continue;
-    seen.add(node.id);
-    out.push(node);
-  }
-  out.sort(byLatency);
-  return out;
+  return nodesFromSeedList(seed).sort(byLatency);
 }
 
 /**
@@ -558,16 +600,37 @@ function applySeed(force) {
 }
 
 /**
- * Service worker her uyandığında (kurulum/güncelleme olayı gelmemiş olabilir)
- * kullanıcının hiç sunucusu yoksa ve daha önce tohumlama yapılmadıysa hazır listeyi yükler.
+ * Service worker her uyandığında (kurulum/güncelleme olayı gelmemiş olabilir):
+ *  - kullanıcının hiç sunucusu yoksa ve daha önce tohumlama yapılmadıysa hazır listeyi yükler,
+ *  - eklentiyle birlikte yeni bir tohum listesi geldiyse (seedVersion değiştiyse) eski hazır
+ *    proxy'leri yenileriyle değiştirir; elle eklenen sunuculara ve kullanıcının kendi
+ *    taramasıyla bulduğu listeye (autoOrigin='scan') dokunmaz.
  */
-async function ensureSeededOnBoot() {
+async function syncSeedOnBoot() {
   try {
-    const raw = await chrome.storage.local.get({ nodes: [], seededAt: null });
-    if (raw.seededAt) return;
+    const raw = await chrome.storage.local.get({ nodes: [], seededAt: null, seedVersion: null, autoOrigin: null });
     const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
-    if (nodes.length > 0) return;
-    await applySeed(false);
+    const cur = (self.TUNEL_SEED_META && self.TUNEL_SEED_META.generatedAt) || null;
+    if (!raw.seededAt && nodes.length === 0) {
+      await applySeed(false);
+      return;
+    }
+    if (!cur) return;
+    const hasAuto = nodes.some((n) => n.auto);
+    if (!hasAuto) {
+      // Yalnızca elle eklenen sunucular var: hazır proxy'leri zorla ekleme, sürümü işaretle
+      if (raw.seedVersion !== cur) await chrome.storage.local.set({ seedVersion: cur });
+      return;
+    }
+    if (raw.autoOrigin === 'scan') {
+      // Kullanıcı eklenti içinden tarama yapmış: onun listesi korunur, sürüm yalnızca işaretlenir
+      if (raw.seedVersion !== cur) await chrome.storage.local.set({ seedVersion: cur });
+      return;
+    }
+    // GitHub'dan gelen uzak liste daha yeniyse (sürüm zaman damgası) yerleşik tohumla DÜŞÜRME.
+    // Yalnızca yerleşik tohumun sürümü kayıtlı sürümden daha yeniyse (eklenti güncellemesi) tazele.
+    if (raw.seedVersion && cur <= raw.seedVersion) return;
+    await applySeed(true);
   } catch (_) {
     /* yoksay */
   }
@@ -600,6 +663,7 @@ async function doApplySeed(force) {
     selectedNodeId,
     seededAt: raw.seededAt || now,
     autoUpdatedAt: now,
+    autoOrigin: 'seed',
     seedVersion: (self.TUNEL_SEED_META && self.TUNEL_SEED_META.generatedAt) || null
   });
   return { ok: true, seeded: autos.length, state: await getState() };
@@ -837,7 +901,7 @@ async function runScan(initial) {
       found: kept.length,
       error: null
     };
-    await setState({ nodes, selectedNodeId, autoUpdatedAt: now, scan: finalScan });
+    await setState({ nodes, selectedNodeId, autoUpdatedAt: now, autoOrigin: 'scan', scan: finalScan });
   } catch (err) {
     try {
       await safeClearProxy();
@@ -1019,6 +1083,249 @@ async function onWatchdog() {
     await setBadge('error');
   } finally {
     probeInFlight = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* GitHub üzerinden otomatik güncelleme (hazır proxy listesi + sürüm)  */
+/* ------------------------------------------------------------------ */
+
+function compareVersions(a, b) {
+  const pa = String(a || '0').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || '0').split('.').map((x) => parseInt(x, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+async function fetchRemoteJson(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 10000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function validateRemoteSeed(data) {
+  if (!data || typeof data !== 'object') return null;
+  const list = Array.isArray(data.proxies) ? data.proxies
+    : Array.isArray(data.nodes) ? data.nodes
+      : Array.isArray(data) ? data : null;
+  if (!list || list.length < REMOTE_SEED_MIN_VALID) return null;
+  const proxies = [];
+  const seen = new Set();
+  for (const p of list) {
+    if (!p || !p.host || !p.port) continue;
+    const port = Number(p.port);
+    if (!isValidPort(port)) continue;
+    const host = String(p.host).trim();
+    if (/[\s/:?#@]/.test(host)) continue;
+    const key = host.toLowerCase() + ':' + port;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    proxies.push({
+      host,
+      port,
+      countryCode: String(p.countryCode || '').toUpperCase().slice(0, 2),
+      country: p.country ? String(p.country) : '',
+      city: p.city ? String(p.city) : '',
+      isp: p.isp ? String(p.isp) : '',
+      latencyMs: Number(p.latencyMs) || null,
+      source: p.source ? String(p.source) : 'github-seed'
+    });
+  }
+  if (proxies.length < REMOTE_SEED_MIN_VALID) return null;
+  return { generatedAt: String(data.generatedAt || data.version || ''), proxies };
+}
+
+function nodesFromSeedList(list) {
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item) continue;
+    const node = normalizeNode({
+      id: autoNodeId(item.host, item.port),
+      host: item.host,
+      port: item.port,
+      scheme: item.scheme || 'http',
+      auto: true,
+      name: item.name || autoNodeName(item.countryCode, item.country, item.city, item.host),
+      countryCode: item.countryCode,
+      country: item.country,
+      city: item.city,
+      isp: item.isp,
+      latencyMs: item.latencyMs,
+      source: item.source || 'seed'
+    }, false);
+    if (!node || seen.has(node.id)) continue;
+    seen.add(node.id);
+    out.push(node);
+  }
+  return out;
+}
+
+async function getUpdateInfo() {
+  const raw = await chrome.storage.local.get({ updateInfo: null });
+  return raw.updateInfo && typeof raw.updateInfo === 'object'
+    ? raw.updateInfo
+    : { seed: null, app: null };
+}
+
+async function saveUpdateInfo(patch) {
+  const cur = await getUpdateInfo();
+  const next = {
+    seed: cur.seed || null,
+    app: cur.app || null,
+    ...patch
+  };
+  await chrome.storage.local.set({ updateInfo: next });
+  return next;
+}
+
+/** GitHub'dan gelen hazır proxy listesini uygular (elle eklenenler ve seçim korunur). */
+async function applyRemoteSeed(valid) {
+  const raw = await chrome.storage.local.get({ nodes: [], selectedNodeId: null });
+  const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+  const manual = nodes.filter((n) => !n.auto);
+  const manualKeys = new Set(manual.map((n) => n.host.toLowerCase() + ':' + n.port));
+  const autos = nodesFromSeedList(valid.proxies)
+    .filter((n) => !manualKeys.has(n.host.toLowerCase() + ':' + n.port));
+
+  const merged = [...manual, ...autos];
+  let selectedNodeId = merged.some((n) => n.id === raw.selectedNodeId) ? raw.selectedNodeId : null;
+  if (!selectedNodeId) {
+    const best = autos.slice().sort(byLatency)[0] || manual[0] || null;
+    selectedNodeId = best ? best.id : null;
+  }
+  const now = Date.now();
+  await setState({
+    nodes: merged,
+    selectedNodeId,
+    seededAt: raw.seededAt || now,
+    seedVersion: valid.generatedAt || now.toString(),
+    autoUpdatedAt: now,
+    autoOrigin: 'github'
+  });
+  const countries = new Set(autos.map((n) => n.countryCode).filter(Boolean)).size;
+  return { count: autos.length, countries };
+}
+
+async function checkSeedUpdate(options) {
+  const force = !!(options && options.force);
+  const state = await getState();
+  const info = await getUpdateInfo();
+  const prev = info.seed || {};
+  if (!force && state.settings.autoUpdateSeed === false) {
+    return { ok: true, skipped: true, reason: 'disabled', updateInfo: info };
+  }
+  if (!force && prev.lastCheckAt && Date.now() - Number(prev.lastCheckAt) < UPDATE_STARTUP_THROTTLE_MS) {
+    return { ok: true, skipped: true, reason: 'throttled', updateInfo: info };
+  }
+
+  const next = { ...prev, lastCheckAt: Date.now(), checking: true, error: null };
+  try {
+    const data = await fetchRemoteJson(REMOTE_SEED_URL, 12000);
+    const valid = validateRemoteSeed(data);
+    if (!valid) throw new Error('Uzaktaki hazır proxy listesi geçersiz veya çok kısa.');
+
+    let updated = false;
+    let applied = null;
+    if (!valid.generatedAt || valid.generatedAt !== state.seedVersion) {
+      applied = await applyRemoteSeed(valid);
+      updated = true;
+    }
+    next.checking = false;
+    next.lastSuccessAt = Date.now();
+    next.version = valid.generatedAt;
+    next.count = valid.proxies.length;
+    next.countries = new Set(valid.proxies.map((p) => p.countryCode).filter(Boolean)).size;
+    next.updated = updated;
+    next.appliedCount = applied ? applied.count : (prev.appliedCount || null);
+    next.appliedCountries = applied ? applied.countries : (prev.appliedCountries || null);
+    next.error = null;
+  } catch (err) {
+    next.checking = false;
+    next.error = err && err.message ? err.message : String(err);
+  }
+  const updateInfo = await saveUpdateInfo({ seed: next });
+  return { ok: !next.error, updated: !!next.updated, error: next.error || null, updateInfo };
+}
+
+async function checkAppUpdate(options) {
+  const force = !!(options && options.force);
+  const state = await getState();
+  const info = await getUpdateInfo();
+  const prev = info.app || {};
+  if (!force && state.settings.checkAppUpdates === false) {
+    return { ok: true, skipped: true, reason: 'disabled', updateInfo: info };
+  }
+  if (!force && prev.lastCheckAt && Date.now() - Number(prev.lastCheckAt) < UPDATE_STARTUP_THROTTLE_MS) {
+    return { ok: true, skipped: true, reason: 'throttled', updateInfo: info };
+  }
+
+  const currentVersion = chrome.runtime.getManifest().version;
+  const next = { ...prev, lastCheckAt: Date.now(), checking: true, currentVersion, error: null };
+  try {
+    const manifest = await fetchRemoteJson(REMOTE_MANIFEST_URL, 10000);
+    const latestVersion = String((manifest && manifest.version) || '');
+    if (!/^\d+\.\d+\.\d+/.test(latestVersion)) throw new Error('Sürüm bilgisi alınamadı.');
+    next.latestVersion = latestVersion;
+    next.updateAvailable = compareVersions(latestVersion, currentVersion) > 0;
+    next.releaseUrl = GITHUB_RELEASES_URL;
+    // Sürüm notları (best-effort; GitHub API hız sınırı olursa sessizce atlanır)
+    try {
+      const rel = await fetchRemoteJson(GITHUB_LATEST_RELEASE_URL, 8000);
+      if (rel && rel.tag_name) {
+        next.releaseTag = String(rel.tag_name);
+        next.releaseUrl = rel.html_url || GITHUB_RELEASES_URL;
+        next.notes = rel.body ? String(rel.body).slice(0, 1200) : '';
+      }
+    } catch (_) {
+      /* notlar isteğe bağlı */
+    }
+    next.checking = false;
+    next.lastSuccessAt = Date.now();
+    next.error = null;
+  } catch (err) {
+    next.checking = false;
+    next.error = err && err.message ? err.message : String(err);
+  }
+  const updateInfo = await saveUpdateInfo({ app: next });
+  return { ok: !next.error, updateAvailable: !!next.updateAvailable, error: next.error || null, updateInfo };
+}
+
+async function runUpdateChecks(force) {
+  // Yazma-okuma yarışı olmaması için sırayla
+  const seed = await checkSeedUpdate({ force: !!force });
+  const app = await checkAppUpdate({ force: !!force });
+  return {
+    ok: true,
+    seed,
+    app,
+    updateInfo: (await getUpdateInfo())
+  };
+}
+
+function ensureUpdateAlarm() {
+  try {
+    chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: UPDATE_INTERVAL_MIN });
+  } catch (_) {
+    /* alarmlar kullanılamıyorsa yoksay */
   }
 }
 
@@ -1404,6 +1711,8 @@ async function handleMessage(message) {
       return await startRefresh();
     case 'cancelRefresh':
       return await cancelRefresh();
+    case 'checkUpdates':
+      return await runUpdateChecks(message.force !== false);
     default:
       return { ok: false, error: 'Bilinmeyen istek: ' + String(type) };
   }
@@ -1436,12 +1745,17 @@ chrome.webRequest.onAuthRequired.addListener(
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm && alarm.name === WATCHDOG_ALARM) {
     onWatchdog();
+  } else if (alarm && alarm.name === UPDATE_ALARM) {
+    runUpdateChecks(false).catch(() => {});
   }
 });
 
+ensureUpdateAlarm();
+
 chrome.runtime.onStartup.addListener(() => {
-  applySeed(false)
+  syncSeedOnBoot()
     .then(() => restoreOnStartup())
+    .then(() => runUpdateChecks(false))
     .catch(() => {});
 });
 
@@ -1450,13 +1764,17 @@ chrome.runtime.onInstalled.addListener((details) => {
     initializeDefaults()
       .then(() => applySeed(false))
       .then(() => restoreOnStartup())
+      .then(() => runUpdateChecks(false))
       .catch(() => {});
   } else {
-    // Güncelleme / paketlenmemiş öğeyi yeniden yükleme: kullanıcının hiç sunucusu yoksa hazır listeyi yükle
-    applySeed(false)
+    // Güncelleme / paketlenmemiş öğeyi yeniden yükleme: yeni tohum listesi geldiyse hazır proxy'leri tazele
+    syncSeedOnBoot()
       .then(() => restoreOnStartup())
+      .then(() => runUpdateChecks(false))
       .catch(() => {});
   }
 });
 
-ensureSeededOnBoot();
+syncSeedOnBoot()
+  .then(() => runUpdateChecks(false))
+  .catch(() => {});
