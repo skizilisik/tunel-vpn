@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tünel — Kişisel Proxy",
   "short_name": "Tünel",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Hazır ücretsiz proxy'leri ülkeye göre seçip tek tıkla bağlanın ya da kendi sunucunuzu ekleyin. Reklamsız, hesapsız, kişisel.",
   "minimum_chrome_version": "116",
   "permissions": [
