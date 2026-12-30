@@ -172,6 +172,43 @@
             <p class="hint warn-hint">Yedek dosyası proxy şifrelerinizi düz metin olarak içerir. Yalnızca güvendiğiniz bir yerde saklayın. İçe aktarma mevcut listenizi ve ayarlarınızı değiştirir; etkin bağlantı kesilir.</p>
           </section>
 
+          <section class="panel" aria-labelledby="updates-title">
+            <h2 id="updates-title">Güncellemeler</h2>
+            <p class="panel-desc">Hazır proxy listesi GitHub üzerinden otomatik tazelenebilir; yeni sürümler denetlenir.</p>
+
+            <div id="app-update-banner" class="update-banner" hidden>
+              <strong id="app-update-title">Yeni sürüm var</strong>
+              <p id="app-update-notes" class="update-notes"></p>
+              <a id="app-update-link" class="btn btn-primary btn-sm" href="https://github.com/skizilisik/tunel-vpn/releases" target="_blank" rel="noopener">GitHub Releases'ten İndir</a>
+              <p class="hint">Paketlenmemiş eklenti kendini otomatik değiştiremez: ZIP'i indirip çıkardıktan sonra <code>chrome://extensions</code> sayfasından Tünel kartındaki Yeniden Yükle düğmesine basın. Ayarlarınız ve sunucularınız korunur.</p>
+            </div>
+
+            <label class="check-row">
+              <input id="auto-update-seed" type="checkbox" checked>
+              <span>
+                <span class="check-title">Hazır proxy listesini otomatik güncelle</span>
+                <span class="check-desc">Günde birkaç kez GitHub'daki güncel hazır proxy listesi indirilir; çalışan yeni proxy'ler listenize işlenir. Kendi eklediğiniz sunuculara dokunulmaz.</span>
+              </span>
+            </label>
+
+            <label class="check-row">
+              <input id="check-app-updates" type="checkbox" checked>
+              <span>
+                <span class="check-title">Yeni eklenti sürümlerini denetle</span>
+                <span class="check-desc">GitHub Releases üzerinden yeni sürüm yayımlandığında bu sayfada ve popup'ta haber verilir.</span>
+              </span>
+            </label>
+
+            <div class="update-meta">
+              <span>Sürüm: <strong id="update-current-version">v1.2.0</strong></span>
+              <span id="update-seed-info" class="update-seed-info"></span>
+            </div>
+            <div class="form-actions">
+              <button id="check-updates-btn" class="btn btn-secondary" type="button">Şimdi Denetle</button>
+            </div>
+            <p id="update-status" class="hint update-status" role="status" aria-live="polite"></p>
+          </section>
+
           <section class="panel note-panel" aria-label="Bilgi">
             <div class="note">
               <strong>Bu bir VPN değildir.</strong> Eklenti yalnızca Chrome trafiğini (HTTP/HTTPS/WebSocket) proxy üzerinden yönlendirir; diğer uygulamalar etkilenmez. Kendi HTTPS proxy'nizde tarayıcı ile sunucu arasındaki bağlantı TLS ile şifrelenir.
@@ -184,11 +221,12 @@
       </div>
     </main>
 
-    <footer class="page-footer">Tünel — Kişisel Proxy · v1.1.0 · Reklamsız, takip yok, hesap yok.</footer>
+    <footer class="page-footer">Tünel — Kişisel Proxy · v1.2.0 · Reklamsız, takip yok, hesap yok.</footer>
   </div>
 
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
   <script src="countries.js"></script>
+  <script src="seed-nodes.js"></script>
   <script src="options.js"></script>
 </body>
 </html>
