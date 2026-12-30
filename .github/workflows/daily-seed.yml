@@ -1,0 +1,98 @@
+name: daily-seed
+
+# Her gün Turkiye saatiyle 06:23'te (03:23 UTC) ucretsiz proxy listesini
+# tara, MITM/TLS kontrolunden gecenleri tohum listesine isle, repo'ya isle
+# ve gunluk bir "seed-YYYYMMDD" release'i olustur.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      max_candidates:
+        description: 'Taranacak maksimum aday'
+        required: false
+        default: '2000'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-seed
+  cancel-in-progress: false
+
+jobs:
+  scan-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Gunluk tarama ve tohum uretimi
+        id: seed
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $dateTag = Get-Date -Format 'yyyyMMdd'
+          $dateIso = Get-Date -Format 'yyyy-MM-dd'
+          $histDir = Join-Path $PWD 'seed-data\history'
+          New-Item -ItemType Directory -Force -Path $histDir | Out-Null
+          $work = Join-Path $histDir ("working-" + $dateTag + ".json")
+          $max = '${{ github.event.inputs.max_candidates }}'
+          if (-not $max) { $max = '2000' }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools\scan-free-proxies.ps1 `
+            -OutFile $work -MaxCandidates ([int]$max) -Concurrency 96 -TimeoutSec 6
+          $scanExit = $LASTEXITCODE
+
+          $count = 0; $countries = 0
+          if (Test-Path $work) {
+            $rows = Get-Content -Raw -Encoding UTF8 $work | ConvertFrom-Json
+            if ($rows -isnot [array]) { $rows = @($rows) }
+            $count = @($rows).Count
+            $countries = @($rows | ForEach-Object { $_.countryCode } | Where-Object { $_ } | Sort-Object -Unique).Count
+          }
+          "scan_exit=$scanExit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "proxy_count=$count" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "country_count=$countries" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "date_tag=$dateTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "date_iso=$dateIso" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          if ($count -ge 8) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-seed.ps1 `
+              -InputFile $work -OutFile (Join-Path $PWD 'extension\seed-nodes.js')
+            "seed_ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Output "Yeterli temiz proxy yok ($count); mevcut tohum korunuyor."
+            "seed_ready=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Degisiklikleri isle
+        shell: powershell
+        run: |
+          git config user.name "tunel-bot"
+          git config user.email "tunel-bot@users.noreply.github.com"
+          git add extension/seed-nodes.js extension/seed-nodes.json seed-data/history
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            $msg = "chore(seed): gunluk proxy taramasi ${{ steps.seed.outputs.date_iso }} (${{ steps.seed.outputs.proxy_count }} proxy / ${{ steps.seed.outputs.country_count }} ulke)"
+            git commit -m $msg
+            git push
+            "committed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Output "Islenecek degisiklik yok."
+          }
+        id: commit
+
+      - name: Gunluk release olustur
+        if: steps.seed.outputs.proxy_count != '0'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "seed-${{ steps.seed.outputs.date_tag }}"
+          $title = "Hazir proxy listesi - ${{ steps.seed.outputs.date_iso }}"
+          $notes = "Gunluk otomatik tarama.`n`n- Calisan ve TLS dogrulamasindan gecen proxy: **${{ steps.seed.outputs.proxy_count }}**`n- Ulke: **${{ steps.seed.outputs.country_count }}**`n- Tarama cikti dosyasi ve tohum listesi ektir.`n`nNot: Ucretsiz proxy'ler gecicidir; eklenti icindeki 'Hazir Sunuculari Yenile' ile anlik liste cekebilirsiniz."
+          $work = "seed-data/history/working-${{ steps.seed.outputs.date_tag }}.json"
+          gh release create $tag --title $title --notes $notes --prerelease `
+            "extension/seed-nodes.json" "extension/seed-nodes.js" $work
