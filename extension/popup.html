@@ -29,6 +29,13 @@
       </button>
     </header>
 
+    <div id="update-banner" class="update-banner" hidden>
+      <span class="update-dot" aria-hidden="true"></span>
+      <span id="update-banner-text" class="update-text">Yeni sürüm var.</span>
+      <a id="update-banner-link" class="update-link" href="https://github.com/skizilisik/tunel-vpn/releases" target="_blank" rel="noopener">İndir</a>
+      <button id="update-banner-close" class="update-close" type="button" aria-label="Kapat">&times;</button>
+    </div>
+
     <section class="hero" aria-label="Bağlantı durumu">
       <div class="status-row">
         <span id="status-pill" class="pill off"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">Bağlı değil</span></span>
@@ -122,6 +129,7 @@
   </div>
 
   <script src="countries.js"></script>
+  <script src="seed-nodes.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
