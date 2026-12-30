@@ -31,7 +31,11 @@
     autoNote: $('auto-note'),
     alert: $('alert'),
     hint: $('hint'),
-    openOptions: $('open-options')
+    openOptions: $('open-options'),
+    updateBanner: $('update-banner'),
+    updateBannerText: $('update-banner-text'),
+    updateBannerLink: $('update-banner-link'),
+    updateBannerClose: $('update-banner-close')
   };
 
   let state = null;
@@ -40,6 +44,20 @@
   let alertMsg = null; // { text, type }
   let optionsSig = '';
   let lastScanRunning = false;
+  let dismissedUpdateVersion = null;
+
+  function renderUpdateBanner() {
+    if (!els.updateBanner) return;
+    const app = state && state.updateInfo && state.updateInfo.app;
+    const show = !!(app && app.updateAvailable && app.latestVersion && app.latestVersion !== dismissedUpdateVersion);
+    els.updateBanner.hidden = !show;
+    if (show) {
+      if (els.updateBannerText) {
+        els.updateBannerText.textContent = 'Yeni sürüm: v' + app.latestVersion;
+      }
+      if (els.updateBannerLink && app.releaseUrl) els.updateBannerLink.href = app.releaseUrl;
+    }
+  }
 
   async function send(message) {
     try {
@@ -218,6 +236,8 @@
       renderSelect(nodes, selected);
       els.nodeSelect.disabled = !!busy || nodes.length < 2 || scanning;
     }
+
+    renderUpdateBanner();
 
     const autoNodes = nodes.filter((n) => n.auto);
     if (hasNodes && autoNodes.length) {
@@ -497,6 +517,13 @@
     els.scanCancel.addEventListener('click', cancelScan);
     els.openOptions.addEventListener('click', openOptions);
     els.addServerBtn.addEventListener('click', openOptions);
+    if (els.updateBannerClose) {
+      els.updateBannerClose.addEventListener('click', () => {
+        const app = state && state.updateInfo && state.updateInfo.app;
+        dismissedUpdateVersion = app ? app.latestVersion : '*';
+        renderUpdateBanner();
+      });
+    }
 
     // Arka plandaki tarama / bağlantı değişikliklerini canlı yansıt
     if (chrome.storage && chrome.storage.onChanged) {
@@ -523,6 +550,7 @@
         if (changes.lastExit !== undefined) state.lastExit = changes.lastExit.newValue;
         if (changes.lastError !== undefined) state.lastError = changes.lastError.newValue;
         if (changes.settings !== undefined) state.settings = changes.settings.newValue;
+        if (changes.updateInfo !== undefined) state.updateInfo = changes.updateInfo.newValue;
 
         if (scanChanged && finishedScan) {
           handleScanFinished(finishedScan);
