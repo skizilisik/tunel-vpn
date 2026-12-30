@@ -130,6 +130,9 @@ try {
   # Fresh-install auto-seed may still be running in the background; wait for it to settle first
   $null = Wait-Until $swWs "(async () => { const s = await chrome.storage.local.get(['seededAt','nodes']); return !!s.seededAt || (Array.isArray(s.nodes) && s.nodes.length > 0); })()" 3000
 
+  # Background update check (GitHub) writes updateInfo once; wait for it so it cannot race the reset
+  $null = Wait-Until $swWs "(async () => { const u = (await chrome.storage.local.get('updateInfo')).updateInfo; return !!(u && u.seed && u.seed.lastCheckAt && u.app && u.app.lastCheckAt); })()" 30000
+
   # Reset state to clean defaults
   $null = Invoke-Eval $swWs '(async () => { await chrome.storage.local.clear(); await initializeDefaults(); return true; })()'
 
@@ -153,11 +156,11 @@ try {
   Check ($s.pillOff -and -not $s.emptyHidden -and $s.toggleHidden -and $s.selectHidden -and $s.options -eq 0 -and $s.infoHidden -and $s.alertHidden) 'popup empty state (no servers) renders correctly'
   Save-Shot $popup (Join-Path $PSScriptRoot 'shot-popup-empty.png') 360 470 2
 
-  # 2b) Auto-seeded free proxy list (fresh install state)
+  # 2b) Auto-seeded free proxy list (fresh install state; expectations derived from seed data)
   $null = Invoke-Eval $swWs "(async () => { const r = await applySeed(false); return r.ok; })()"
   [void](Invoke-Cdp $popup 'Page.reload' @{})
   Start-Sleep -Milliseconds 700
-  $ok = Wait-Until $popup "document.getElementById('node-select') && document.querySelectorAll('#node-select optgroup').length >= 20"
+  $ok = Wait-Until $popup "document.getElementById('node-select') && document.querySelectorAll('#node-select optgroup').length >= 10"
   Check $ok 'popup after auto-seed: country optgroups rendered'
   $seed = Invoke-Eval $popup @'
 (() => {
@@ -167,39 +170,54 @@ try {
   const selectedOpt = opts.find(o => o.value === sel.value);
   const meta = document.getElementById('server-meta');
   const refreshBtn = document.getElementById('refresh-nodes-btn');
-  const nl = groups.find(g => g.label.indexOf('Hollanda') !== -1);
-  const tr = groups.find(g => g.label.indexOf('T\u00fcrkiye') !== -1);
-  const de = groups.find(g => g.label.indexOf('Almanya') !== -1);
-  const nlOpts = nl ? Array.from(nl.querySelectorAll('option')).map(o => o.textContent) : [];
-  const nlFlag = typeof window.tunelFlag === 'function' ? window.tunelFlag('NL') : '';
+  const META = window.TUNEL_SEED_META || { count: 0, countries: 0 };
+  const SEED = window.TUNEL_SEED || [];
+  const flag = (cc) => typeof window.tunelFlag === 'function' ? window.tunelFlag(cc) : '';
+  const cname = (cc, fb) => typeof window.tunelCountryName === 'function' ? window.tunelCountryName(cc, fb) : (fb || cc);
+  const expectedLabel = (n) => flag(n.countryCode) + ' ' + cname(n.countryCode, n.country) + (n.city ? ' \u2014 ' + n.city : '') + ' \u00b7 ' + n.latencyMs + ' ms';
+  const sorted = SEED.slice().sort((a, b) => a.latencyMs - b.latencyMs);
+  const fastest = sorted[0];
+  const fastestId = fastest ? ('auto-' + String(fastest.host).replace(/[^a-zA-Z0-9.-]/g, '_') + '-' + fastest.port) : '';
+  const byCc = {};
+  SEED.forEach((n) => { (byCc[n.countryCode] = byCc[n.countryCode] || []).push(n); });
+  let pairCc = null;
+  Object.keys(byCc).forEach((cc) => { if (!pairCc && byCc[cc].length >= 2) pairCc = cc; });
+  const pairGroup = pairCc ? groups.find((g) => g.label.indexOf(cname(pairCc, '')) !== -1) : null;
+  const pairOpts = pairGroup ? Array.from(pairGroup.querySelectorAll('option')).map((o) => o.textContent) : [];
+  const pairSorted = pairCc ? byCc[pairCc].slice().sort((a, b) => a.latencyMs - b.latencyMs) : [];
   const selectedText = selectedOpt ? selectedOpt.textContent : '';
+  const metaText = meta.textContent || '';
   return {
+    seedCount: META.count,
+    seedCountries: META.countries,
     groups: groups.length,
     options: opts.length,
     firstLabel: groups[0] ? groups[0].label : '',
     flagOk: groups[0] ? /^\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF] /.test(groups[0].label) : false,
-    nlFirstOk: nlOpts.length === 2 && nlOpts[0] === nlFlag + ' Hollanda \u2014 Utrecht \u00b7 374 ms',
-    nlSecondOk: nlOpts.length === 2 && nlOpts[1] === nlFlag + ' Hollanda \u2014 Utrecht \u00b7 388 ms',
-    trLabel: tr ? tr.label : '',
-    deLabel: de ? de.label : '',
-    manualInSelect: opts.some(o => o.parentNode === sel),
-    selectedOk: selectedText === nlFlag + ' Hollanda \u2014 Utrecht \u00b7 374 ms',
+    groupCountsOk: groups.length > 0 && groups.every((g) => /\(\d+\)$/.test(g.label)),
+    pairCc: pairCc,
+    pairCount: pairOpts.length,
+    pairFirstOk: !!pairSorted[0] && pairOpts[0] === expectedLabel(pairSorted[0]),
+    pairSecondOk: !!pairSorted[1] && pairOpts[1] === expectedLabel(pairSorted[1]),
+    selectedOk: !!fastest && selectedText === expectedLabel(fastest),
     selectedValue: sel.value,
+    fastestId: fastestId,
     metaHidden: meta.hidden,
-    metaText: meta.textContent,
+    metaCountOk: metaText.indexOf(String(META.count)) !== -1,
+    metaCountryOk: metaText.indexOf(String(META.countries)) !== -1,
     emptyHidden: document.getElementById('empty-state').hidden,
     refreshDisabled: refreshBtn.disabled,
     selectDisabled: sel.disabled,
     toggleDisabled: document.getElementById('toggle-btn').disabled,
     hintHidden: document.getElementById('hint').hidden,
-    scanHidden: document.getElementById('scan-box').hidden
+    scanHidden: document.getElementById('scan-box').hidden,
+    manualGroupAbsent: !groups.some((g) => g.label.indexOf('Kendi') !== -1)
   };
 })()
 '@
-  Check ($seed.groups -ge 20 -and $seed.options -ge 30 -and $seed.emptyHidden -and -not $seed.metaHidden -and $seed.metaText -match '36 haz.r proxy' -and $seed.metaText -match '29 \u00fclke' -and $seed.hintHidden -eq $false -and $seed.scanHidden) 'seeded popup: 36 ready proxies in 29 countries, meta line, hint visible'
-  Check ($seed.flagOk -and $seed.firstLabel -match 'Hollanda \(2\)$' -and $seed.nlFirstOk -and $seed.nlSecondOk) 'seeded popup: country groups use flag + Turkish name + count, sorted by best latency'
-  Check ($seed.trLabel -match 'T.rkiye \(2\)' -and $seed.deLabel -match 'Almanya \(2\)' -and -not $seed.manualInSelect) 'seeded popup: Turkish names for TR/DE, no manual group when none'
-  Check ($seed.selectedOk -and $seed.selectedValue -eq 'auto-145.220.227.36-1080') 'seeded popup: fastest proxy preselected, option shows flag + country + city + latency'
+  Check ($seed.groups -eq $seed.seedCountries -and $seed.options -eq $seed.seedCount -and $seed.seedCount -ge 10 -and $seed.emptyHidden -and -not $seed.metaHidden -and $seed.metaCountOk -and $seed.metaCountryOk -and $seed.hintHidden -eq $false -and $seed.scanHidden) 'seeded popup: all ready proxies grouped by country, meta line shows count and countries, hint visible'
+  Check ($seed.flagOk -and $seed.groupCountsOk -and $seed.pairCc -and $seed.pairCount -ge 2 -and $seed.pairFirstOk -and $seed.pairSecondOk) 'seeded popup: groups use flag + Turkish name + count; multi-node country options sorted by latency'
+  Check ($seed.selectedOk -and $seed.selectedValue -eq $seed.fastestId -and $seed.manualGroupAbsent) 'seeded popup: fastest proxy preselected, option shows flag + country + city + latency, no manual group'
   Check (-not $seed.refreshDisabled -and -not $seed.selectDisabled -and -not $seed.toggleDisabled) 'seeded popup: refresh, select and connect controls enabled'
   Save-Shot $popup (Join-Path $PSScriptRoot 'shot-popup-seeded.png') 360 470 2
 
@@ -453,11 +471,17 @@ try {
   passVisible: document.querySelector('#node-list .node-meta').textContent.indexOf('sifre') !== -1,
   scanBtn: !!document.getElementById('nodes-scan-btn') && !document.getElementById('nodes-scan-btn').disabled,
   scanBoxHidden: document.getElementById('nodes-scan-box').hidden,
-  autoBadges: document.querySelectorAll('#node-list .badge.ready').length
+  autoBadges: document.querySelectorAll('#node-list .badge.ready').length,
+  autoSeedToggle: !!document.getElementById('auto-update-seed') && document.getElementById('auto-update-seed').checked,
+  appToggle: !!document.getElementById('check-app-updates') && document.getElementById('check-app-updates').checked,
+  checkUpdatesBtn: !!document.getElementById('check-updates-btn'),
+  versionText: document.getElementById('update-current-version').textContent,
+  updatePanel: !!document.getElementById('updates-title')
 }))()
 '@
   Check ($optsUi.cards -eq 2 -and $optsUi.emptyHidden -and $optsUi.selectedName -eq 'E2E Sunucu' -and $optsUi.bypass -match '\*\.banka\.com\.tr' -and $optsUi.webrtc -eq $true -and $optsUi.failover -eq $true -and -not $optsUi.passVisible -and $optsUi.scanBtn -and $optsUi.scanBoxHidden -and $optsUi.autoBadges -eq 0) 'options page reload shows saved nodes, settings and refresh control'
-  Save-Shot $options (Join-Path $PSScriptRoot 'shot-options.png') 1080 1180 1
+  Check ($optsUi.updatePanel -and $optsUi.autoSeedToggle -and $optsUi.appToggle -and $optsUi.checkUpdatesBtn -and $optsUi.versionText -match '1\.2\.0') 'options page shows update settings, check button and current version'
+  Save-Shot $options (Join-Path $PSScriptRoot 'shot-options.png') 1080 1320 1
 
   # Cleanup: disconnect through the background
   $clean = Invoke-Eval $swWs "(async () => { const r = await handleMessage({ type: 'disconnect' }); return { connected: r.state.connected, nodeCount: r.state.nodes.length }; })()"
