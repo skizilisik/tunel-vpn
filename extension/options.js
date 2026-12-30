@@ -75,7 +75,17 @@
     scanText: $('nodes-scan-text'),
     scanFill: $('nodes-scan-fill'),
     scanCancel: $('nodes-scan-cancel'),
-    toast: $('toast')
+    toast: $('toast'),
+    autoUpdateSeed: $('auto-update-seed'),
+    checkAppUpdates: $('check-app-updates'),
+    checkUpdatesBtn: $('check-updates-btn'),
+    updateStatus: $('update-status'),
+    appUpdateBanner: $('app-update-banner'),
+    appUpdateTitle: $('app-update-title'),
+    appUpdateNotes: $('app-update-notes'),
+    appUpdateLink: $('app-update-link'),
+    updateSeedInfo: $('update-seed-info'),
+    updateCurrentVersion: $('update-current-version')
   };
 
   let state = null;
@@ -408,6 +418,100 @@
     els.bypassList.value = Array.isArray(s.bypassList) ? s.bypassList.join('\n') : '';
     els.blockWebrtc.checked = s.blockWebrtc !== false;
     els.autoFailover.checked = s.autoFailover !== false;
+    if (els.autoUpdateSeed) els.autoUpdateSeed.checked = s.autoUpdateSeed !== false;
+    if (els.checkAppUpdates) els.checkAppUpdates.checked = s.checkAppUpdates !== false;
+  }
+
+  /* ---------------- Güncellemeler ---------------- */
+
+  function formatUpdateTime(ts) {
+    try {
+      const d = new Date(Number(ts));
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function renderUpdateInfo() {
+    if (!els.updateCurrentVersion) return;
+    let version = '1.1.0';
+    try { version = chrome.runtime.getManifest().version; } catch (_) {}
+    els.updateCurrentVersion.textContent = 'v' + version;
+
+    const info = (state && state.updateInfo) || {};
+    const seed = info.seed || null;
+    const app = info.app || null;
+
+    if (els.updateSeedInfo) {
+      const parts = [];
+      const bundled = window.TUNEL_SEED_META;
+      if (bundled && bundled.count) parts.push('Yerleşik: ' + bundled.count + ' proxy / ' + bundled.countries + ' ülke');
+      if (seed && (seed.count || seed.version)) {
+        parts.push('GitHub listesi: ' + (seed.count || '?') + ' proxy' + (seed.countries ? ' / ' + seed.countries + ' ülke' : ''));
+        if (seed.lastSuccessAt) parts.push('son denetim ' + formatUpdateTime(seed.lastSuccessAt));
+      }
+      els.updateSeedInfo.textContent = parts.join(' · ');
+    }
+
+    if (els.appUpdateBanner) {
+      const show = !!(app && app.updateAvailable);
+      els.appUpdateBanner.hidden = !show;
+      if (show) {
+        if (els.appUpdateTitle) els.appUpdateTitle.textContent = 'Yeni sürüm var: v' + app.latestVersion;
+        if (els.appUpdateNotes) {
+          const notes = String(app.notes || '').trim();
+          els.appUpdateNotes.textContent = notes ? notes.slice(0, 400) : 'GitHub Releases sayfasında sürüm notları ve indirilebilir paket var.';
+        }
+        if (els.appUpdateLink && app.releaseUrl) els.appUpdateLink.href = app.releaseUrl;
+      }
+    }
+
+    if (els.updateStatus && !els.updateStatus.dataset.busy) {
+      const bits = [];
+      if (seed && seed.error) bits.push('Proxy listesi: ' + seed.error);
+      else if (seed && seed.updated && seed.appliedCount) bits.push(seed.appliedCount + ' güncel hazır proxy işlendi.');
+      if (app && app.error) bits.push('Sürüm denetimi: ' + app.error);
+      else if (app && app.updateAvailable) bits.push('Yeni sürüm hazır: v' + app.latestVersion);
+      else if (app && app.lastSuccessAt) bits.push('Sürüm güncel (v' + (app.currentVersion || version) + ').');
+      els.updateStatus.textContent = bits.join(' ');
+    }
+  }
+
+  async function onUpdateToggle(kind, input) {
+    const value = !!input.checked;
+    const res = await send({ type: 'saveSettings', settings: { [kind]: value } });
+    if (!res.ok) {
+      showToast(res.error || 'Ayar kaydedilemedi.', 'error');
+      input.checked = !value;
+      return;
+    }
+    state = res.state;
+    showToast('Güncelleme ayarı kaydedildi.', 'ok');
+  }
+
+  async function onCheckUpdates() {
+    if (!els.checkUpdatesBtn) return;
+    els.checkUpdatesBtn.disabled = true;
+    if (els.updateStatus) {
+      els.updateStatus.dataset.busy = '1';
+      els.updateStatus.textContent = 'GitHub üzerinden güncellemeler denetleniyor…';
+    }
+    const res = await send({ type: 'checkUpdates', force: true });
+    els.checkUpdatesBtn.disabled = false;
+    if (els.updateStatus) delete els.updateStatus.dataset.busy;
+    if (!res.ok) {
+      if (els.updateStatus) els.updateStatus.textContent = res.error || 'Denetim başarısız.';
+      return;
+    }
+    if (res.updateInfo) state.updateInfo = res.updateInfo;
+    renderUpdateInfo();
+    const seedMsg = res.seed && res.seed.updated
+      ? 'Hazır proxy listesi güncellendi (' + (res.seed.updateInfo?.seed?.appliedCount || '') + ' proxy). '
+      : '';
+    const appMsg = res.app && res.app.updateAvailable ? 'Yeni sürüm bulundu.' : 'Sürümünüz güncel.';
+    if (els.updateStatus) els.updateStatus.textContent = seedMsg + appMsg;
   }
 
   async function onSettingsSubmit(event) {
@@ -525,6 +629,10 @@
     if (els.scanBtn) els.scanBtn.addEventListener('click', startScan);
     if (els.scanCancel) els.scanCancel.addEventListener('click', cancelScan);
 
+    if (els.autoUpdateSeed) els.autoUpdateSeed.addEventListener('change', () => onUpdateToggle('autoUpdateSeed', els.autoUpdateSeed));
+    if (els.checkAppUpdates) els.checkAppUpdates.addEventListener('change', () => onUpdateToggle('checkAppUpdates', els.checkAppUpdates));
+    if (els.checkUpdatesBtn) els.checkUpdatesBtn.addEventListener('click', onCheckUpdates);
+
     if (chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !state) return;
@@ -547,6 +655,14 @@
           lastScanRunning = running;
         }
         if (changes.autoUpdatedAt !== undefined) state.autoUpdatedAt = changes.autoUpdatedAt.newValue;
+        if (changes.updateInfo) {
+          state.updateInfo = changes.updateInfo.newValue || null;
+          renderUpdateInfo();
+        }
+        if (changes.settings && changes.settings.newValue) {
+          state.settings = changes.settings.newValue;
+          fillSettings();
+        }
 
         if (nodesChanged) renderNodes();
         renderScan();
@@ -567,6 +683,7 @@
     renderNodes();
     fillSettings();
     renderScan();
+    renderUpdateInfo();
   }
 
   document.addEventListener('DOMContentLoaded', init);
