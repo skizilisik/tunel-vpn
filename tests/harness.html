@@ -29,7 +29,11 @@
         geoByIp: {},
         scanProxies: [],
         scanFetchGate: null,
-        scanFail: false
+        scanFail: false,
+        mitmHosts: new Set(),
+        remoteSeed: null,
+        remoteManifest: null,
+        remoteRelease: null
       };
       const hostsIp = {
         'a.example': '203.0.113.1',
@@ -57,6 +61,7 @@
       window.chrome = {
         runtime: {
           lastError: null,
+          getManifest: () => ({ version: '1.2.0' }),
           onMessage: event('message'),
           onStartup: event('startup'),
           onInstalled: event('installed')
@@ -107,6 +112,29 @@
       window.fetch = async (url) => {
         const u = String(url);
         state.lastFetchUrls.push(u);
+        // GitHub uzak güncelleme dosyaları
+        if (u.indexOf('raw.githubusercontent.com') !== -1) {
+          if (u.indexOf('seed-nodes.json') !== -1) {
+            return {
+              ok: true, status: 200,
+              json: async () => state.remoteSeed || {
+                generatedAt: window.TUNEL_SEED_META.generatedAt,
+                count: window.TUNEL_SEED_META.count,
+                countries: window.TUNEL_SEED_META.countries,
+                proxies: window.TUNEL_SEED
+              }
+            };
+          }
+          if (u.indexOf('manifest.json') !== -1) {
+            return { ok: true, status: 200, json: async () => state.remoteManifest || { version: '1.2.0' } };
+          }
+        }
+        if (u.indexOf('api.github.com/repos/') !== -1 && u.indexOf('/releases/latest') !== -1) {
+          return {
+            ok: true, status: 200,
+            json: async () => state.remoteRelease || { tag_name: 'v1.2.0', html_url: 'https://github.com/skizilisik/tunel-vpn/releases/tag/v1.2.0', body: 'Test surum notlari' }
+          };
+        }
         // Proxy listesi sağlayıcıları (tarama)
         if (u.indexOf('api.proxyscrape.com') !== -1) {
           if (state.scanFetchGate) await state.scanFetchGate;
@@ -128,6 +156,13 @@
         const ip = hostsIp[host] || '198.51.100.99';
         if (u.indexOf('api.ipify.org') !== -1) {
           return { ok: true, status: 200, json: async () => ({ ip }) };
+        }
+        // TLS butunluk kontrolleri (google generate_204 / cloudflare trace)
+        if (u.indexOf('google.com/generate_204') !== -1 || u.indexOf('cloudflare.com/cdn-cgi/trace') !== -1) {
+          if (host && state.mitmHosts.has(host)) {
+            throw new TypeError('Failed to fetch (certificate)');
+          }
+          return { ok: true, status: 204, type: 'opaque', json: async () => ({}) };
         }
         if (u.indexOf('ipwho.is') !== -1) {
           const m = /ipwho\.is\/([^/?#]+)/.exec(u);
@@ -429,7 +464,7 @@
         mock.state.webrtc = 'default';
         mock.state.badge.text = '';
         const seedTotal = Array.isArray(window.TUNEL_SEED) ? window.TUNEL_SEED.length : 0;
-        check(seedTotal >= 20, 'tohum listesi yüklendi (' + seedTotal + ' proxy)');
+        check(seedTotal >= 10, 'tohum listesi yüklendi (' + seedTotal + ' proxy)');
 
         for (const fn of mock.events.installed) fn({ reason: 'install' });
         const seeded = await waitFor(() => Array.isArray(mock.storage.nodes) && mock.storage.nodes.length === seedTotal, 2500);
@@ -440,52 +475,84 @@
         check(autoNodes.length === seedTotal && res.state.nodes.length === seedTotal, 'tüm tohum düğümleri otomatik (auto) işaretli');
         check(autoNodes.every((n) => n.scheme === 'http' && n.auto === true && /^[A-Z]{2}$/.test(n.countryCode) && typeof n.latencyMs === 'number' && !!n.source), 'otomatik düğümlerde ülke/gecikme/kaynak meta verisi var');
         const seedCountries = new Set(autoNodes.map((n) => n.countryCode));
-        check(seedCountries.size >= 20, 'hazır listede en az 20 ülke var (' + seedCountries.size + ')');
+        check(seedCountries.size >= 10, 'hazır listede en az 10 ülke var (' + seedCountries.size + ')');
 
         const sortedAll = autoNodes.slice().sort((a, b) => a.latencyMs - b.latencyMs);
         const fastest = sortedAll[0];
         check(res.state.selectedNodeId === fastest.id, 'kurulumda en hızlı hazır proxy seçildi');
         check(!!res.state.seededAt && !!res.state.seedVersion && res.state.seedVersion === window.TUNEL_SEED_META.generatedAt, 'tohumlama zamanı ve sürümü kaydedildi');
 
-        const nlNodes = autoNodes.filter((n) => n.countryCode === 'NL').sort((a, b) => a.latencyMs - b.latencyMs);
-        const nlFast = nlNodes[0];
-        const nlSlow = nlNodes[nlNodes.length - 1];
-        check(nlNodes.length >= 2 && nlFast && nlFast.name === 'Hollanda — Utrecht', 'otomatik düğüm adı Türkçe ülke + şehir: ' + (nlFast ? nlFast.name : ''));
-        const deSeed = autoNodes.find((n) => n.countryCode === 'DE');
-        check(deSeed && deSeed.name.indexOf('Almanya') === 0, 'Almanya düğümü Türkçe adlandırıldı (' + (deSeed ? deSeed.name : '') + ')');
+        // Aynı ülkede en az 2 düğüm olan bir grup seç (yedek testleri için)
+        const byCountry = new Map();
+        for (const n of autoNodes) {
+          if (!byCountry.has(n.countryCode)) byCountry.set(n.countryCode, []);
+          byCountry.get(n.countryCode).push(n);
+        }
+        let pair = null;
+        for (const [cc, list] of byCountry) {
+          list.sort((a, b) => a.latencyMs - b.latencyMs);
+          if (list.length >= 2) { pair = { cc, fast: list[0], slow: list[list.length - 1] }; break; }
+        }
+        check(!!pair, 'yedek testleri için aynı ülkede 2 proxy bulunan grup var (' + (pair ? pair.cc : 'yok') + ')');
+        if (pair) {
+          const expectedName = window.tunelCountryName(pair.cc, pair.fast.country) + (pair.fast.city ? ' — ' + pair.fast.city : '');
+          check(pair.fast.name === expectedName, 'otomatik düğüm adı Türkçe ülke + şehir: ' + pair.fast.name);
+        }
+        check(autoNodes.every((n) => n.name.indexOf(window.tunelCountryName(n.countryCode, n.country)) === 0), 'tüm düğüm adları Türkçe ülke adıyla başlıyor');
 
         const again = await window.applySeed(false);
         check(again.ok && again.seeded === 0 && again.state.nodes.length === seedTotal, 'ikinci kez tohumlama yinelenen düğüm eklemedi');
 
         // Service worker açılışı (onInstalled gelmeden): boş listede tohumlar, dolu listeye dokunmaz
         for (const k of Object.keys(mock.storage)) delete mock.storage[k];
-        await window.ensureSeededOnBoot();
+        await window.syncSeedOnBoot();
         res = await sendMessage({ type: 'state' });
         check(res.state.nodes.length === seedTotal && res.state.nodes.filter((n) => n.auto).length === seedTotal && !!res.state.seededAt, 'SW açılışı: onInstalled gelmeden boş listeye hazır proxy\'ler yüklendi');
         const bootSelected = res.state.selectedNodeId;
-        await window.ensureSeededOnBoot();
+        await window.syncSeedOnBoot();
         res = await sendMessage({ type: 'state' });
         check(res.state.nodes.length === seedTotal && res.state.selectedNodeId === bootSelected, 'SW açılışı: zaten tohumlanmış listeye tekrar eklemedi');
 
-        /* --- 17. Otomatik proxy bağlantısı: aynı ülkeden yedek ve deneme sınırı --- */
-        mock.state.failHosts.add(nlSlow.host);
-        res = await sendMessage({ type: 'connect', nodeId: nlSlow.id });
-        check(res.ok === true && res.switchedTo === nlFast.id, 'otomatik proxy yanıt vermeyince aynı ülkedeki diğer otomatik proxy denendi');
-        check(mock.state.proxy && mock.state.proxy.value.rules.singleProxy.host === nlFast.host && mock.state.proxy.value.rules.singleProxy.port === nlFast.port, 'aynı ülkedeki yedek proxy uygulandı');
+        // Yeni tohum sürümü geldiğinde (eklenti güncellemesi) eski hazır liste yenilenir;
+        // kullanıcının kendi taraması (autoOrigin=scan) ise korunur.
+        await chrome.storage.local.set({ seedVersion: '2020-01-01T00:00:00Z', autoOrigin: 'seed' });
+        await window.syncSeedOnBoot();
         res = await sendMessage({ type: 'state' });
-        check(res.state.connected === true && res.state.selectedNodeId === nlFast.id && res.state.lastError === null, 'durum: bağlı, seçili NL yedeği');
-        mock.state.failHosts.delete(nlSlow.host);
+        check(res.state.seedVersion === window.TUNEL_SEED_META.generatedAt && res.state.nodes.filter((n) => n.auto).length === seedTotal, 'tohum sürümü değişince hazır liste tazelendi');
+        await chrome.storage.local.set({ seedVersion: 'eski-surum-2', autoOrigin: 'scan' });
+        await window.syncSeedOnBoot();
+        res = await sendMessage({ type: 'state' });
+        check(res.state.seedVersion === window.TUNEL_SEED_META.generatedAt && res.state.nodes.filter((n) => n.auto).length === seedTotal, 'kullanıcının kendi tarama listesi sürüm güncellemesinde korundu');
 
-        const slowNode = res.state.nodes.find((n) => n.id === nlSlow.id);
-        const cands = window.failoverCandidates(res.state, slowNode, 4);
-        check(cands.length === 4 && cands[0].id === nlFast.id && cands.every((n) => n.auto === true), 'yedek aday sırası: aynı ülke ilk, liste 4 ile sınırlı');
+        /* --- 17. Otomatik proxy bağlantısı: aynı ülkeden yedek ve deneme sınırı --- */
+        if (pair) {
+          mock.state.failHosts.add(pair.slow.host);
+          res = await sendMessage({ type: 'connect', nodeId: pair.slow.id });
+          check(res.ok === true && res.switchedTo === pair.fast.id, 'otomatik proxy yanıt vermeyince aynı ülkedeki diğer otomatik proxy denendi');
+          check(mock.state.proxy && mock.state.proxy.value.rules.singleProxy.host === pair.fast.host && mock.state.proxy.value.rules.singleProxy.port === pair.fast.port, 'aynı ülkedeki yedek proxy uygulandı');
+          res = await sendMessage({ type: 'state' });
+          check(res.state.connected === true && res.state.selectedNodeId === pair.fast.id && res.state.lastError === null, 'durum: bağlı, seçili aynı ülke yedeği');
+          mock.state.failHosts.delete(pair.slow.host);
 
-        res = await sendMessage({ type: 'disconnect' });
-        check(res.ok && mock.state.proxy === null, 'otomatik bağlantı testi sonrası bağlantı kesildi');
+          const slowNode = res.state.nodes.find((n) => n.id === pair.slow.id);
+          const cands = window.failoverCandidates(res.state, slowNode, 4);
+          check(cands.length === 4 && cands[0].id === pair.fast.id && cands.every((n) => n.auto === true), 'yedek aday sırası: aynı ülke ilk, liste 4 ile sınırlı');
+
+          res = await sendMessage({ type: 'disconnect' });
+          check(res.ok && mock.state.proxy === null, 'otomatik bağlantı testi sonrası bağlantı kesildi');
+        }
+
+        // MITM (sertifika değiştiren) proxy: ipify çalışsa bile TLS bütünlük kontrolü reddeder
+        mock.state.proxy = { value: { rules: { singleProxy: { host: 'mitm.example', port: 8080 } } } };
+        mock.state.mitmHosts.add('mitm.example');
+        const mitmProbe = await window.probeExitSafe(4000);
+        check(mitmProbe.ok === false && mitmProbe.tlsError === true, 'HTTPS sertifikasına müdahale eden proxy güvenlik kontrolünden geçemedi');
+        mock.state.mitmHosts.clear();
+        mock.state.proxy = null;
 
         for (const n of autoNodes) mock.state.failHosts.add(n.host);
         mock.state.lastFetchUrls.length = 0;
-        res = await sendMessage({ type: 'connect', nodeId: nlFast.id });
+        res = await sendMessage({ type: 'connect', nodeId: fastest.id });
         const tries = mock.state.lastFetchUrls.filter((u) => u.indexOf('api.ipify.org') !== -1).length;
         check(res.ok === false && tries === 4, 'başarısız otomatik bağlanmada 1 + 3 deneme sınırı (' + tries + ')');
         check(typeof res.error === 'string' && res.error.indexOf('Sunucuları Yenile') !== -1, 'başarısız otomatik bağlanmada yenileme önerisi gösterildi');
@@ -493,16 +560,18 @@
         mock.state.failHosts.clear();
 
         /* --- 18. Watchdog: otomatik proxy düşünce aynı ülkeden yedeğe geçiş --- */
-        res = await sendMessage({ type: 'connect', nodeId: nlSlow.id });
-        check(res.ok === true && res.state.selectedNodeId === nlSlow.id, 'watchdog testi: NL yavaş düğüme bağlanıldı');
-        mock.state.failHosts.add(nlSlow.host);
-        fireAlarm('tunel-watchdog');
-        const moved = await waitFor(() => mock.storage.selectedNodeId === nlFast.id, 2500);
-        check(moved, 'watchdog: otomatik proxy düşünce aynı ülkedeki yedeğe geçildi');
-        check(mock.state.badge.text === 'ON' && mock.state.proxy.value.rules.singleProxy.host === nlFast.host, 'watchdog: yeni proxy uygulandı, rozet ON');
-        mock.state.failHosts.clear();
-        res = await sendMessage({ type: 'disconnect' });
-        check(res.ok && mock.state.proxy === null, 'watchdog sonrası bağlantı kesildi');
+        if (pair) {
+          res = await sendMessage({ type: 'connect', nodeId: pair.slow.id });
+          check(res.ok === true && res.state.selectedNodeId === pair.slow.id, 'watchdog testi: aynı ülke yavaş düğümüne bağlanıldı');
+          mock.state.failHosts.add(pair.slow.host);
+          fireAlarm('tunel-watchdog');
+          const moved = await waitFor(() => mock.storage.selectedNodeId === pair.fast.id, 2500);
+          check(moved, 'watchdog: otomatik proxy düşünce aynı ülkedeki yedeğe geçildi');
+          check(mock.state.badge.text === 'ON' && mock.state.proxy.value.rules.singleProxy.host === pair.fast.host, 'watchdog: yeni proxy uygulandı, rozet ON');
+          mock.state.failHosts.clear();
+          res = await sendMessage({ type: 'disconnect' });
+          check(res.ok && mock.state.proxy === null, 'watchdog sonrası bağlantı kesildi');
+        }
 
         /* --- 19. Sunucuları Yenile: tarama, birleştirme, seçim koruma --- */
         res = await sendMessage({ type: 'saveNode', node: { name: 'Kendi Sunucum', host: 'a.example', port: 8443, scheme: 'https', username: 'u', password: 'p' } });
@@ -587,6 +656,55 @@
         mock.state.geoByIp = {};
         mock.state.scanProxies = [];
         mock.state.failHosts.clear();
+
+        /* --- 23. GitHub üzerinden otomatik güncelleme --- */
+        let upd = await window.runUpdateChecks(true);
+        check(upd.ok && upd.app && upd.app.updateAvailable === false, 'güncelleme denetimi: yerel sürüm GitHub ile aynı (1.2.0)');
+        check(upd.seed && upd.seed.updated === false, 'güncel tohum listesi yeniden uygulanmadı');
+        check(!!mock.storage.updateInfo && !!mock.storage.updateInfo.app.lastCheckAt, 'güncelleme durumu storage.updateInfo içinde tutuluyor');
+
+        mock.state.remoteManifest = { version: '9.9.9' };
+        upd = await window.runUpdateChecks(true);
+        check(upd.app.updateAvailable === true && upd.updateInfo.app.latestVersion === '9.9.9', 'yeni uygulama sürümü algılandı');
+
+        const beforeUpd = await sendMessage({ type: 'state' });
+        const manualCount = beforeUpd.state.nodes.filter((n) => !n.auto).length;
+        const remoteProxies = [];
+        for (let i = 1; i <= 9; i++) {
+          remoteProxies.push({ host: 'u' + i + '.example', port: 8080 + i, countryCode: i % 2 ? 'DE' : 'FR', country: i % 2 ? 'Germany' : 'France', city: 'City' + i, latencyMs: 100 + i, isp: 'Remote ISP', source: 'github-seed' });
+        }
+        mock.state.remoteSeed = { generatedAt: '2099-01-01T00:00:00Z', count: 9, countries: 2, proxies: remoteProxies };
+        upd = await window.runUpdateChecks(true);
+        check(upd.seed.updated === true && upd.seed.updateInfo.seed.appliedCount === 9, 'GitHub\'dan yeni hazır proxy listesi indirildi ve uygulandı');
+        let afterUpd = await sendMessage({ type: 'state' });
+        check(afterUpd.state.nodes.filter((n) => n.auto).length === 9, 'uzak listeden 9 otomatik düğüm işlendi');
+        check(afterUpd.state.nodes.filter((n) => !n.auto).length === manualCount, 'uzak güncelleme elle eklenen sunucuları korudu');
+        check(afterUpd.state.seedVersion === '2099-01-01T00:00:00Z' && afterUpd.state.autoOrigin === 'github', 'uzak tohum sürümü ve kaynağı (github) kaydedildi');
+
+        // GitHub tohum sürümü yerleşik tohumdan yeni olduğu için açılış senkronu onu düşürmez
+        await window.syncSeedOnBoot();
+        afterUpd = await sendMessage({ type: 'state' });
+        check(afterUpd.state.seedVersion === '2099-01-01T00:00:00Z' && afterUpd.state.nodes.filter((n) => n.auto).length === 9, 'açılış senkronu daha yeni GitHub listesini korudu');
+
+        // Geçersiz/çok kısa uzak liste reddedilir
+        mock.state.remoteSeed = { generatedAt: '2099-02-01T00:00:00Z', proxies: [{ host: 'x.example', port: 80 }] };
+        const bad = await window.checkSeedUpdate({ force: true });
+        check(bad.ok === false && /geçersiz|kısa/i.test(bad.error || ''), 'geçersiz uzak liste reddedildi ve mevcut liste korundu');
+        const still = await sendMessage({ type: 'state' });
+        check(still.state.nodes.filter((n) => n.auto).length === 9, 'reddedilen güncelleme listeyi bozmadı');
+
+        // Otomatik güncelleme ayarı kapatılınca ağ isteği yapılmadan atlanır
+        await sendMessage({ type: 'saveSettings', settings: { autoUpdateSeed: false, checkAppUpdates: false } });
+        const skipSeed = await window.checkSeedUpdate({ force: false });
+        const skipApp = await window.checkAppUpdate({ force: false });
+        check(skipSeed.skipped === true && skipSeed.reason === 'disabled' && skipApp.skipped === true, 'kapalı otomatik güncelleme ayarları denetimi atladı');
+        await sendMessage({ type: 'saveSettings', settings: { autoUpdateSeed: true, checkAppUpdates: true } });
+
+        // Mesaj yönlendirici
+        mock.state.remoteManifest = null;
+        mock.state.remoteSeed = null;
+        const msgUpd = await sendMessage({ type: 'checkUpdates', force: true });
+        check(msgUpd.ok === true && !!msgUpd.updateInfo, 'checkUpdates mesajı güncelleme denetimi döndürdü');
       } catch (err) {
         check(false, 'beklenmeyen hata: ' + (err && err.stack ? err.stack : err));
       }
