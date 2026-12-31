@@ -66,9 +66,9 @@ const AUTO_CONNECT_FALLBACKS = 3;          // elle bağlanırken denenecek en fa
 const WATCHDOG_FAILOVER_ATTEMPTS = 4;      // watchdog'un deneyeceği en fazla yedek sunucu
 const WATCHDOG_PROBE_TIMEOUT_MS = 5000;
 const SCAN_PROBE_TIMEOUT_MS = 4500;
-const SCAN_MAX_CANDIDATES = 24;            // taranacak en fazla aday
-const SCAN_MAX_RESULTS = 24;               // kaydedilecek en fazla çalışan proxy
-const SCAN_MAX_PER_COUNTRY = 3;            // ülke başına en fazla proxy (çeşitlilik için)
+const SCAN_MAX_CANDIDATES = 48;            // taranacak en fazla aday
+const SCAN_MAX_RESULTS = 48;               // kaydedilecek en fazla çalışan proxy
+const SCAN_MAX_PER_COUNTRY = 4;            // ülke başına en fazla proxy (çeşitlilik için)
 const SCAN_STALE_MS = 45000;               // bu süredir güncellenmeyen "running" tarama ölü sayılır
 
 /* GitHub üzerinden otomatik güncelleme (hazır proxy listesi ve sürüm denetimi) */
@@ -100,6 +100,46 @@ const SCAN_SOURCES = [
     url: 'https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=ipport&format=json&timeout=6000',
     bonus: 50,
     requireSsl: false
+  },
+  {
+    name: 'proxifly',
+    url: 'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.json',
+    bonus: 250,
+    requireSsl: false,
+    parse(data) {
+      const arr = Array.isArray(data) ? data : (data.proxies || []);
+      return arr
+        .filter((p) => p && p.protocol === 'http' && p.ip && p.port)
+        .map((p) => ({
+          ip: p.ip,
+          port: p.port,
+          ssl: !!p.https,
+          anonymity: p.anonymity || '',
+          cc: p.geolocation && p.geolocation.country ? String(p.geolocation.country) : '',
+          score: Number(p.score) || 0
+        }));
+    }
+  },
+  {
+    name: 'monosans',
+    url: 'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies.json',
+    bonus: 220,
+    requireSsl: false,
+    parse(data) {
+      const arr = Array.isArray(data) ? data : (data.proxies || []);
+      return arr
+        .filter((p) => p && p.protocol === 'http' && p.host && p.port)
+        .map((p) => ({
+          ip: p.host,
+          port: p.port,
+          ssl: false,
+          anonymity: '',
+          cc: p.geolocation && p.geolocation.country && p.geolocation.country.iso_code
+            ? String(p.geolocation.country.iso_code)
+            : '',
+          score: Number(p.timeout) > 0 ? Math.max(0, 1000 - Number(p.timeout) * 1000) : 0
+        }));
+    }
   }
 ];
 /* Taranan listelerde önce bu ülkelerin adayları denenir */
@@ -736,14 +776,30 @@ async function fetchScanCandidates() {
 
   for (const item of fetched) {
     if (!item || !item.data) continue;
-    const list = Array.isArray(item.data.proxies) ? item.data.proxies : [];
-    for (const p of list) {
+    const src = item.src;
+    let entries = [];
+    if (typeof src.parse === 'function') {
+      entries = src.parse(item.data);
+    } else {
+      entries = (Array.isArray(item.data.proxies) ? item.data.proxies : [])
+        .filter((p) => p && p.ip && p.port)
+        .map((p) => ({
+          ip: p.ip,
+          port: p.port,
+          ssl: !!p.ssl,
+          anonymity: p.anonymity || '',
+          cc: p.ip_data && p.ip_data.countryCode ? String(p.ip_data.countryCode) : '',
+          uptime: Number(p.uptime) || 0,
+          hosting: p.ip_data && p.ip_data.hosting === true ? -150 : 0,
+          score: 0
+        }));
+    }
+    for (const p of entries) {
       if (!p || !p.ip || !p.port) continue;
-      if (item.src.requireSsl && !p.ssl) continue;
-      const cc = p.ip_data && p.ip_data.countryCode ? String(p.ip_data.countryCode) : '';
-      const hosting = p.ip_data && p.ip_data.hosting === true ? -150 : 0;
-      const uptime = Number(p.uptime) || 0;
-      add(p.ip, p.port, cc, item.src.name, item.src.bonus + uptime + hosting + scanCountryBonus(cc));
+      if (src.requireSsl && !p.ssl) continue;
+      const cc = String(p.cc || '').toUpperCase();
+      const score = src.bonus + (p.uptime || 0) + (p.hosting || 0) + (p.score || 0) + (p.anonymity === 'elite' ? 100 : 0) + scanCountryBonus(cc);
+      add(p.ip, p.port, cc, src.name, score);
     }
   }
 

@@ -128,6 +128,15 @@ function Get-Json($url) {
   return $data
 }
 
+function Get-Text($url) {
+  $tmp = Join-Path $work ("dl-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".txt")
+  $code = & curl.exe -s -L --max-time 60 -o $tmp -w '%{http_code}' $url
+  if ($code -ne '200') { throw "indirilemedi ($code): $url" }
+  $text = Get-Content -Raw -Encoding UTF8 $tmp
+  Remove-Item -Force $tmp -ErrorAction SilentlyContinue
+  return $text
+}
+
 # ---------------------------------------------------------------------------
 # 1) Adaylari topla
 # ---------------------------------------------------------------------------
@@ -205,6 +214,20 @@ try {
   }
   Write-Output ("monosans: {0} aday" -f $n)
 } catch { Write-Output ("monosans: atlandi ({0})" -f $_.Exception.Message) }
+
+# TheSpeedX: icinde ip:port metin listesi (ulke bilgisi yok, test sonrasi cozulur)
+try {
+  $sx = Get-Text 'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt'
+  $n = 0
+  foreach ($line in ($sx -split "\r?\n")) {
+    $line = $line.Trim()
+    if (-not $line -or $line.StartsWith('#')) { continue }
+    if ($line -notmatch '^(\d{1,3}(\.\d{1,3}){3}):(\d+)$') { continue }
+    Add-Candidate $Matches[1] ([int]$Matches[3]) '' 'speedx' 150
+    $n++
+  }
+  Write-Output ("speedx: {0} aday" -f $n)
+} catch { Write-Output ("speedx: atlandi ({0})" -f $_.Exception.Message) }
 
 # Onceki taramalarda calismis proxy'leri de yeniden dene
 foreach ($ef in $ExtraFiles) {

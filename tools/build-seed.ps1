@@ -8,9 +8,9 @@
 param(
   [Parameter(Mandatory = $true)][string]$InputFile,
   [string]$OutFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'extension\seed-nodes.js'),
-  [int]$MaxPerPriority = 2,
-  [int]$MaxPerOther = 1,
-  [int]$MaxTotal = 36
+  [int]$MaxPerPriority = 5,
+  [int]$MaxPerOther = 3,
+  [int]$MaxTotal = 120
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,11 +50,12 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('/*')
 [void]$sb.AppendLine(' * Tunel - hazir (ucretsiz) proxy listesi')
 [void]$sb.AppendLine(' * tools/build-seed.ps1 tarafindan otomatik uretildi. Elle duzenlemeyin.')
-[void]$sb.AppendLine(' * Kaynak: ProxyScrape, proxifly ve monosans acik ucretsiz proxy listeleri;')
+[void]$sb.AppendLine(' * Kaynak: ProxyScrape, proxifly, monosans ve speedx acik ucretsiz proxy listeleri;')
 [void]$sb.AppendLine(' * adaylar HTTPS CONNECT (api.ipify.org) ile test edilip cikis IP konumu dogrulanir;')
 [void]$sb.AppendLine(' * ayrica google/cloudflare uzerinden TLS sertifika dogrulamasi yapilarak MITM')
 [void]$sb.AppendLine(' * proxy turleri elenir.')
 [void]$sb.AppendLine(' * Ucretsiz proxy ler zamanla olebilir: eklentideki "Sunuculari Yenile" yeni calisanlari bulur.')
+[void]$sb.AppendLine(' * Liste varsayilan olarak en fazla 120 proxy; ulke sinirlari 5 oncelikli / 3 diger.')
 [void]$sb.AppendLine(' */')
 [void]$sb.AppendLine("self.TUNEL_SEED_META = { generatedAt: '$now', count: $($picked.Count), countries: $countries };")
 [void]$sb.AppendLine('self.TUNEL_SEED = [')
