@@ -1,15 +1,15 @@
 name: daily-seed
 
-# Her gün Turkiye saatiyle 06:23'te (03:23 UTC) ucretsiz proxy listesini
-# tara, MITM/TLS kontrolunden gecenleri tohum listesine isle, repo'ya isle
-# ve gunluk bir "seed-YYYYMMDD" release'i olustur.
+# Every day at 06:23 Turkey time (03:23 UTC), scan the free proxy list,
+# keep the ones that pass MITM/TLS checks in the seed list, commit them,
+# and create a daily "seed-YYYYMMDD" release.
 on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       max_candidates:
-        description: 'Taranacak maksimum aday'
+        description: 'Maximum candidates to scan'
         required: false
         default: '2000'
 
@@ -28,7 +28,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Gunluk tarama ve tohum uretimi
+      - name: Daily scan and seed generation
         id: seed
         shell: powershell
         run: |
@@ -63,11 +63,11 @@ jobs:
               -InputFile $work -OutFile (Join-Path $PWD 'extension\seed-nodes.js')
             "seed_ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            Write-Output "Yeterli temiz proxy yok ($count); mevcut tohum korunuyor."
+            Write-Output "Not enough clean proxies ($count); keeping the current seed."
             "seed_ready=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
-      - name: Degisiklikleri isle
+      - name: Commit changes
         shell: powershell
         run: |
           git config user.name "tunel-bot"
@@ -75,26 +75,37 @@ jobs:
           git add extension/seed-nodes.js extension/seed-nodes.json seed-data/history
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
-            $msg = "chore(seed): gunluk proxy taramasi ${{ steps.seed.outputs.date_iso }} (${{ steps.seed.outputs.proxy_count }} proxy / ${{ steps.seed.outputs.country_count }} ulke)"
+            $msg = "chore(seed): daily proxy scan ${{ steps.seed.outputs.date_iso }} (${{ steps.seed.outputs.proxy_count }} proxies / ${{ steps.seed.outputs.country_count }} countries)"
             git commit -m $msg
             git push
             "committed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            Write-Output "Islenecek degisiklik yok."
+            Write-Output "No changes to commit."
           }
         id: commit
 
-      - name: Gunluk release olustur
+      - name: Create daily release
         if: steps.seed.outputs.proxy_count != '0'
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Native commands (gh) write "not found" to stderr; never let that abort the script.
+          $ErrorActionPreference = 'Continue'
           $tag = "seed-${{ steps.seed.outputs.date_tag }}"
-          $title = "Hazir proxy listesi - ${{ steps.seed.outputs.date_iso }}"
-          $notes = "Gunluk otomatik tarama.`n`n- Calisan ve TLS dogrulamasindan gecen proxy: **${{ steps.seed.outputs.proxy_count }}**`n- Ulke: **${{ steps.seed.outputs.country_count }}**`n- Tarama cikti dosyasi ve tohum listesi ektir.`n`nNot: Ucretsiz proxy'ler gecicidir; eklenti icindeki 'Hazir Sunuculari Yenile' ile anlik liste cekebilirsiniz."
+          $title = "Ready proxy list - ${{ steps.seed.outputs.date_iso }}"
+          $notes = "Daily automatic scan.`n`n- Working proxies that passed TLS validation: **${{ steps.seed.outputs.proxy_count }}**`n- Countries: **${{ steps.seed.outputs.country_count }}**`n- The scan output file and seed list are attached.`n`nNote: Free proxies are temporary; use 'Refresh Ready Servers' inside the extension to fetch a live list."
           $work = "seed-data/history/working-${{ steps.seed.outputs.date_tag }}.json"
-          if (gh release view $tag 2>$null) {
+
+          $exists = $false
+          try {
+            gh release view $tag --json tagName --jq '.tagName' 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch {
+            $exists = $false
+          }
+
+          if ($exists) {
             gh release upload $tag "extension/seed-nodes.json" "extension/seed-nodes.js" $work --clobber
           } else {
             gh release create $tag --title $title --notes $notes --prerelease `
