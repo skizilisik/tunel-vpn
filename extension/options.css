@@ -55,7 +55,7 @@ code {
   padding: 30px 20px 44px;
 }
 
-/* Başlık */
+/* Header */
 
 .page-header {
   display: flex;
@@ -130,7 +130,7 @@ h1 span {
   color: var(--green);
 }
 
-/* İçerik ve paneller */
+/* Content and panels */
 
 .content {
   display: flex;
@@ -415,7 +415,7 @@ h3 {
   padding: 18px 18px 16px;
 }
 
-/* Form alanları */
+/* Form fields */
 
 .field {
   display: flex;
@@ -507,7 +507,7 @@ textarea:focus {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.16);
 }
 
-/* Şifre alanı */
+/* Password field */
 
 .password-wrap {
   position: relative;
@@ -575,7 +575,7 @@ textarea:focus {
   flex-wrap: wrap;
 }
 
-/* Düğmeler */
+/* Buttons */
 
 .btn {
   height: 40px;
@@ -660,7 +660,7 @@ textarea:focus {
   cursor: pointer;
 }
 
-/* Onay kutuları */
+/* Checkboxes */
 
 .check-row {
   display: flex;
@@ -705,7 +705,7 @@ textarea:focus {
   line-height: 1.5;
 }
 
-/* Alt bölümler */
+/* Sub-sections */
 
 .two-col {
   display: grid;

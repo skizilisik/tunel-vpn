@@ -1,24 +1,22 @@
 'use strict';
 
-/*
- * Tünel — Kişisel Proxy
+/** Tunnel — Personal Proxy
  * Service worker (Manifest V3)
  *
- * Görevleri:
- *  - chrome.proxy ile Chrome trafiğini seçili HTTPS/SOCKS/HTTP proxy sunucusuna yönlendirmek
- *  - Proxy kimlik doğrulamasını (407) webRequest.onAuthRequired ile sessizce yanıtlamak
- *  - WebRTC sızıntısını engellemek ve bağlantı kesilince eski ayarı geri yüklemek
- *  - Bağlantıyı test etmek (çıkış IP / konum / gecikme) ve izlemek (watchdog + yedek sunucu)
- *  - Hazır ücretsiz proxy'leri otomatik yüklemek ve "Sunucuları Yenile" ile yeniden taramak
- *  - Tüm ayarları yalnızca chrome.storage.local içinde tutmak
- */
+ * Duties:
+ * - Redirect Chrome traffic to the selected HTTPS/SOCKS/HTTP proxy server with chrome.proxy
+ * - Silently replying proxy authentication (407) with webRequest.onAuthRequired
+ * - Prevent WebRTC leak and restore old setting when disconnected
+ * - Testing the connection (output IP / location / latency) and monitoring (watchdog + backup server)
+ * - Automatically install ready-made free proxies and rescan with "Refresh Servers"
+ * - Keeping all settings only in chrome.storage.local*/
 
-/* Ülke adları ve hazır proxy listesi (service worker'da importScripts senkron çalışır) */
+/*Country names and ready proxy list (importScripts run synchronously in service worker)*/
 if (typeof importScripts === 'function') {
   try {
     importScripts('countries.js', 'seed-nodes.js');
   } catch (_) {
-    /* dosya yoksa ilgili bölümler boş listeyle çalışır */
+    /*If there is no file, the relevant sections work with the empty list*/
   }
 }
 
@@ -48,9 +46,9 @@ const STORAGE_DEFAULTS = {
 
 const IP_CHECK_URL = 'https://api.ipify.org?format=json';
 const IP_INFO_URL = 'https://ipwho.is/';
-/* Proxy'nin HTTPS trafiğini kendi sertifikasıyla kesip kesmediğini (MITM) anlamak için
- * sertifika doğrulaması açık olan büyük sitelere istek atılır. Bu adresler CORS'a
- * takılmasın diye mode:'no-cors' kullanılır; sertifika geçersizse istek doğrudan reddedilir. */
+/*To understand whether the proxy is intercepting HTTPS traffic with its own certificate (MITM)
+ * Requests are sent to large sites with certificate verification turned on. These addresses are sent to CORS
+ * mode: 'no-cors' is used to avoid getting stuck; If the certificate is invalid, the request is rejected outright.*/
 const TLS_CHECK_URLS = [
   'https://www.google.com/generate_204',
   'https://www.cloudflare.com/cdn-cgi/trace'
@@ -60,18 +58,18 @@ const DETAILS_TIMEOUT_MS = 8000;
 const WATCHDOG_ALARM = 'tunel-watchdog';
 const ALLOWED_SCHEMES = ['https', 'http', 'socks5', 'socks4'];
 
-/* Otomatik (ücretsiz) proxy davranışı */
-const AUTO_PROBE_TIMEOUT_MS = 5000;        // alternatif otomatik proxy denemesi için zaman aşımı
-const AUTO_CONNECT_FALLBACKS = 3;          // elle bağlanırken denenecek en fazla ek otomatik proxy
-const WATCHDOG_FAILOVER_ATTEMPTS = 4;      // watchdog'un deneyeceği en fazla yedek sunucu
+/*Automatic (free) proxy behavior*/
+const AUTO_PROBE_TIMEOUT_MS = 5000;        //Timeout for alternative automatic proxy attempt
+const AUTO_CONNECT_FALLBACKS = 3;          //Maximum additional automatic proxies to try when connecting manually
+const WATCHDOG_FAILOVER_ATTEMPTS = 4;      //Maximum backup servers watchdog will try
 const WATCHDOG_PROBE_TIMEOUT_MS = 5000;
 const SCAN_PROBE_TIMEOUT_MS = 4500;
 const SCAN_MAX_CANDIDATES = 48;            // taranacak en fazla aday
-const SCAN_MAX_RESULTS = 48;               // kaydedilecek en fazla çalışan proxy
-const SCAN_MAX_PER_COUNTRY = 4;            // ülke başına en fazla proxy (çeşitlilik için)
-const SCAN_STALE_MS = 45000;               // bu süredir güncellenmeyen "running" tarama ölü sayılır
+const SCAN_MAX_RESULTS = 48;               //Most working proxies to save
+const SCAN_MAX_PER_COUNTRY = 4;            //Maximum proxies per country (for diversity)
+const SCAN_STALE_MS = 45000;               //A "running" scan that has not been updated for a while is considered dead
 
-/* GitHub üzerinden otomatik güncelleme (hazır proxy listesi ve sürüm denetimi) */
+/*Automatic update via GitHub (ready proxy list and version control)*/
 const GITHUB_REPO = 'skizilisik/tunel-vpn';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/' + GITHUB_REPO + '/main';
 const REMOTE_SEED_URL = GITHUB_RAW_BASE + '/extension/seed-nodes.json';
@@ -81,7 +79,7 @@ const GITHUB_RELEASES_URL = 'https://github.com/' + GITHUB_REPO + '/releases';
 const UPDATE_ALARM = 'tunel-update-check';
 const UPDATE_INTERVAL_MIN = 360;           // 6 saatte bir
 const UPDATE_STARTUP_THROTTLE_MS = 6 * 60 * 60 * 1000;
-const REMOTE_SEED_MIN_VALID = 8;            // uzaktan gelen liste bundan azsa hatalı sayılır
+const REMOTE_SEED_MIN_VALID = 8;            //If the remote list is less than this, it is considered faulty.
 const SCAN_SOURCES = [
   {
     name: 'ps-elite',
@@ -142,7 +140,7 @@ const SCAN_SOURCES = [
     }
   }
 ];
-/* Taranan listelerde önce bu ülkelerin adayları denenir */
+/*Candidates from these countries are tested first in the scanned lists.*/
 const SCAN_PRIORITY_COUNTRIES = [
   'TR', 'DE', 'NL', 'GB', 'FR', 'US', 'CA', 'CH', 'AT', 'SE', 'PL', 'ES',
   'IT', 'BE', 'NO', 'DK', 'FI', 'CZ', 'RO', 'UA', 'JP', 'SG', 'AU', 'HK',
@@ -157,7 +155,7 @@ let seedTask = null;
 let opSeq = 0;
 
 /* ------------------------------------------------------------------ */
-/* Yardımcılar                                                         */
+/*assistants*/
 /* ------------------------------------------------------------------ */
 
 function newId() {
@@ -201,12 +199,11 @@ function byLatency(a, b) {
 }
 
 /**
- * Kullanıcının yapıştırdığı adresi ayrıştırır:
- *   "https://vpn.ornek.com:8443/yol?x=1"  ->  { host: "vpn.ornek.com", port: 8443 }
- *   "kullanici:sifre@vpn.ornek.com"       ->  { host: "vpn.ornek.com", port: null }
- *   "vpn.ornek.com"                       ->  { host: "vpn.ornek.com", port: null }
- * Port adresin içinde yoksa port null döner (formdaki/verideki port kullanılır).
- */
+ * Parses the address the user pasted:
+ * "https://vpn.ornek.com:8443/yol?x=1" -> { host: "vpn.ornek.com", port: 8443 }
+ * "user:password@vpn.example.com" -> { host: "vpn.example.com", port: null }
+ * "vpn.example.com" -> { host: "vpn.example.com", port: null }
+ * If the port is not included in the address, the port is returned null (the port in the form/data is used).*/
 function parseHostInput(value) {
   let host = String(value || '').trim();
   host = host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
@@ -232,11 +229,11 @@ function isValidPort(port) {
 function normalizeNode(input, forceNewId) {
   if (!input || typeof input !== 'object') return null;
 
-  // Kullanıcı "https://ornek.com:8443/" gibi yapıştırdıysa temizle
+  //Clear if user pasted like "https://example.com:8443/"
   const parsed = parseHostInput(input.host);
   const host = parsed.host;
 
-  // Adresin içinde geçerli bir port varsa (ör. "ornek.com:8443") o kullanılır
+  //If the address contains a valid port (e.g. "example.com:8443") it is used
   const port = isValidPort(parsed.port) ? parsed.port : Number(input.port);
   const name = String(input.name || '').trim() || host;
 
@@ -263,7 +260,7 @@ function normalizeNode(input, forceNewId) {
     password: password.slice(0, 256)
   };
 
-  // Otomatik (ücretsiz liste) proxy meta verileri
+  //Automatic (free listing) proxy metadata
   if (input.auto === true) {
     node.auto = true;
     const cc = String(input.countryCode || '').trim().toUpperCase();
@@ -299,7 +296,7 @@ async function getState() {
   const raw = await chrome.storage.local.get(STORAGE_DEFAULTS);
   let scan = raw.scan && typeof raw.scan === 'object' ? raw.scan : null;
   if (scan && scan.running && Date.now() - Number(scan.updatedAt || 0) > SCAN_STALE_MS) {
-    scan = null; // service worker yarıda kalmış; tarama ölü sayılır
+    scan = null; //service worker is interrupted; scan is considered dead
   }
   return {
     nodes: Array.isArray(raw.nodes) ? raw.nodes : [],
@@ -323,7 +320,7 @@ async function setState(patch) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Chrome API sarmalayıcıları (callback -> Promise)                    */
+/*Chrome API wrappers (callback -> Promise)*/
 /* ------------------------------------------------------------------ */
 
 function proxySet(details) {
@@ -377,20 +374,20 @@ async function safeClearProxy() {
 async function setBadge(mode) {
   let text = '';
   let color = '#64748b';
-  let title = 'Tünel — Bağlı değil';
+  let title = 'Tunnel — Not connected';
 
   if (mode === 'connected') {
     text = 'ON';
     color = '#059669';
-    title = 'Tünel — Bağlı';
+    title = 'Tunnel — Connected';
   } else if (mode === 'error') {
     text = '!';
     color = '#dc2626';
-    title = 'Tünel — Bağlantı sorunu';
+    title = 'Tunnel — Connection problem';
   } else if (mode === 'connecting') {
     text = '…';
     color = '#d97706';
-    title = 'Tünel — Bağlanıyor';
+    title = 'Tunnel — Connecting';
   }
 
   try {
@@ -425,9 +422,8 @@ async function applyProxy(node, settings) {
 }
 
 /**
- * WebRTC'yi yalnızca proxy üzerinden UDP'ye izin verecek şekilde ayarlar.
- * İlk çağrıda mevcut politikayı yedekler; bağlantı kesilince geri yüklenir.
- */
+ * Sets WebRTC to only allow UDP over proxy.
+ * Backs up current policy on first call; It is restored when the connection is interrupted.*/
 async function enableWebrtcBlock(state) {
   let savedNow = false;
   try {
@@ -461,7 +457,7 @@ async function restoreWebrtc(state) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Ağ testleri                                                         */
+/*Network tests*/
 /* ------------------------------------------------------------------ */
 
 async function fetchJson(url, timeoutMs) {
@@ -484,15 +480,15 @@ async function fetchJson(url, timeoutMs) {
 
 function friendlyNetworkError(err) {
   if (err && err.name === 'AbortError') {
-    return 'Zaman aşımı. Sunucu yanıt vermiyor veya ağ bağlantınız yok.';
+    return 'Time out. The server is not responding or you have no network connection.';
   }
-  return 'Sunucuya ulaşılamadı. Adres, port, kullanıcı adı/şifre ve güvenlik duvarı ayarlarını kontrol edin.';
+  return 'The server could not be reached. Check address, port, username/password and firewall settings.';
 }
 
 async function probeExit(timeoutMs) {
   const started = Date.now();
   const data = await fetchJson(IP_CHECK_URL, timeoutMs || PROBE_TIMEOUT_MS);
-  if (!data || !data.ip) throw new Error('IP adresi alınamadı');
+  if (!data || !data.ip) throw new Error('IP address could not be obtained');
   return { ip: String(data.ip), ms: Date.now() - started };
 }
 
@@ -517,8 +513,8 @@ async function tlsCheckOne(url, timeoutMs) {
   }
 }
 
-/** Proxy üzerinden büyük bir HTTPS sitesine sertifika doğrulamasıyla ulaşılabiliyor mu?
- *  Araya girip kendi (güvenilmeyen) sertifikasını sunan proxy'lerde fetch hata verir. */
+/** Can a large HTTPS site be accessed via proxy with certificate verification?
+ * Fetch fails on proxies that intercept and present their own (untrusted) certificate.*/
 async function checkTlsIntegrity(timeoutMs) {
   const t = timeoutMs || PROBE_TIMEOUT_MS;
   const results = await Promise.all(TLS_CHECK_URLS.map((u) => tlsCheckOne(u, t)));
@@ -534,7 +530,7 @@ async function probeExitSafe(timeoutMs) {
       return {
         ok: false,
         tlsError: true,
-        error: 'Bu proxy HTTPS trafiğine müdahale ediyor (güvenilmeyen sertifika). Güvenli olmadığı için kullanılmadı.'
+        error: 'This proxy is interfering with HTTPS traffic (untrusted certificate). It was not used because it was not safe.'
       };
     }
     return { ok: true, ip: data.ip, ms: data.ms };
@@ -547,7 +543,7 @@ async function probeDetails() {
   const started = Date.now();
   const data = await fetchJson(IP_INFO_URL, DETAILS_TIMEOUT_MS);
   if (!data || data.success === false || !data.ip) {
-    throw new Error((data && data.message) || 'Konum bilgisi alınamadı');
+    throw new Error((data && data.message) || 'Location information could not be obtained');
   }
   return {
     ip: String(data.ip),
@@ -567,7 +563,7 @@ async function runTest() {
   try {
     return { ok: true, exit: await probeDetails() };
   } catch (_) {
-    // Konum servisi çalışmıyorsa en azından IP'yi ipify üzerinden al
+    //If the location service is not working, at least get the IP via ipify
     try {
       const { ip } = await probeExit();
       return {
@@ -589,7 +585,7 @@ async function runTest() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Proxy kimlik doğrulaması                                            */
+/*Proxy authentication*/
 /* ------------------------------------------------------------------ */
 
 async function handleAuthRequired(details) {
@@ -616,7 +612,7 @@ async function handleAuthRequired(details) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Hazır (ücretsiz) proxy listesi: yükleme, tarama                     */
+/*Ready (free) proxy list: installation, browsing*/
 /* ------------------------------------------------------------------ */
 
 function buildSeedNodes() {
@@ -625,10 +621,9 @@ function buildSeedNodes() {
 }
 
 /**
- * Hazır proxy listesini düğümlere ekler.
- *  - force=false: yalnızca kullanıcı hiç sunucu eklememişse ve daha önce tohumlanmadıysa
- *  - force=true : mevcut otomatik düğümleri yenileriyle değiştirir, elle eklenenlere dokunmaz
- */
+ * Adds the ready proxy list to nodes.
+ * - force=false: only if the user has never added a server and has not been seeded before
+ * - force=true : replaces existing automatic nodes with new ones, leaving manually added ones untouched*/
 function applySeed(force) {
   if (force) return doApplySeed(true);
   if (seedTask) return seedTask;
@@ -640,12 +635,11 @@ function applySeed(force) {
 }
 
 /**
- * Service worker her uyandığında (kurulum/güncelleme olayı gelmemiş olabilir):
- *  - kullanıcının hiç sunucusu yoksa ve daha önce tohumlama yapılmadıysa hazır listeyi yükler,
- *  - eklentiyle birlikte yeni bir tohum listesi geldiyse (seedVersion değiştiyse) eski hazır
- *    proxy'leri yenileriyle değiştirir; elle eklenen sunuculara ve kullanıcının kendi
- *    taramasıyla bulduğu listeye (autoOrigin='scan') dokunmaz.
- */
+ * Every time the service worker wakes up (installation/update event may not have occurred):
+ * - loads the ready list if the user has no servers and no seeding has been done before,
+ * - if a new seed list comes with the plugin (seedVersion has changed) old ready
+ * replaces proxies with new ones; manually added servers and the user's own
+ * It does not touch the list (autoOrigin='scan') it finds by scanning.*/
 async function syncSeedOnBoot() {
   try {
     const raw = await chrome.storage.local.get({ nodes: [], seededAt: null, seedVersion: null, autoOrigin: null });
@@ -658,17 +652,17 @@ async function syncSeedOnBoot() {
     if (!cur) return;
     const hasAuto = nodes.some((n) => n.auto);
     if (!hasAuto) {
-      // Yalnızca elle eklenen sunucular var: hazır proxy'leri zorla ekleme, sürümü işaretle
+      //There are only manually added servers: force adding ready-made proxies, mark the version
       if (raw.seedVersion !== cur) await chrome.storage.local.set({ seedVersion: cur });
       return;
     }
     if (raw.autoOrigin === 'scan') {
-      // Kullanıcı eklenti içinden tarama yapmış: onun listesi korunur, sürüm yalnızca işaretlenir
+      //User browsed from within the plugin: his list is preserved, the version is only marked
       if (raw.seedVersion !== cur) await chrome.storage.local.set({ seedVersion: cur });
       return;
     }
-    // GitHub'dan gelen uzak liste daha yeniyse (sürüm zaman damgası) yerleşik tohumla DÜŞÜRME.
-    // Yalnızca yerleşik tohumun sürümü kayıtlı sürümden daha yeniyse (eklenti güncellemesi) tazele.
+    //If the remote list from GitHub is newer (version timestamp) DO NOT drop it with the built-in seed.
+    //Refresh only if the version of the built-in seed is newer than the registered version (plugin update).
     if (raw.seedVersion && cur <= raw.seedVersion) return;
     await applySeed(true);
   } catch (_) {
@@ -684,7 +678,7 @@ async function doApplySeed(force) {
   }
 
   const seedNodes = buildSeedNodes();
-  if (!seedNodes.length) return { ok: false, seeded: 0, error: 'Hazır sunucu listesi boş.' };
+  if (!seedNodes.length) return { ok: false, seeded: 0, error: 'The ready server list is empty.' };
 
   const manual = nodes.filter((n) => !n.auto);
   const manualKeys = new Set(manual.map((n) => n.host.toLowerCase() + ':' + n.port));
@@ -744,7 +738,7 @@ function scanCountryBonus(cc) {
   return i < 12 ? 300 : 120;
 }
 
-/** Taranacak adayları toplar: mevcut otomatik düğümler + genel listeler (ülke öncelikli). */
+/** Collects candidates to be screened: available autonodes + public lists (country priority).*/
 async function fetchScanCandidates() {
   const state = await getState();
   const seen = new Set();
@@ -760,12 +754,12 @@ async function fetchScanCandidates() {
     candidates.push({ host: h, port: p, listedCC: String(cc || '').toUpperCase(), source, score });
   }
 
-  // 1) Eldeki otomatik proxy'ler yeniden denenir (çalışıyorlarsa listede kalsınlar)
+  //1) Available automatic proxies are retried (if they are working, keep them in the list)
   for (const n of state.nodes) {
     if (n.auto) add(n.host, n.port, n.countryCode, 'retest', 900 + scanCountryBonus(n.countryCode));
   }
 
-  // 2) Genel listeler paralel indirilir; biri başarısız olursa diğerleriyle devam edilir
+  //2) Public lists are downloaded in parallel; If one fails, continue with the others
   const fetched = await Promise.all(SCAN_SOURCES.map(async (src) => {
     try {
       return { src, data: await fetchJson(src.url, 12000) };
@@ -840,7 +834,7 @@ async function runScan(initial) {
         running: false,
         phase: 'error',
         finishedAt: Date.now(),
-        error: 'Proxy listelerine ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.'
+        error: 'Proxy lists could not be accessed. Check your internet connection and try again.'
       });
       return;
     }
@@ -871,7 +865,7 @@ async function runScan(initial) {
       scan = await setScan({ tested: i + 1, found: passed.length });
     }
 
-    // Tarama boyunca bağlı değildik; proxy'yi temiz bırak
+    //We were not tethered throughout the scan; leave proxy clean
     await safeClearProxy();
 
     if (!passed.length) {
@@ -882,12 +876,12 @@ async function runScan(initial) {
         cancelled: !!scanAbort,
         error: scanAbort
           ? 'Tarama iptal edildi.'
-          : 'Çalışan proxy bulunamadı; mevcut listeniz korundu. Biraz sonra tekrar deneyin.'
+          : 'No working proxy found; Your existing list has been preserved. Try again in a little while.'
       });
       return;
     }
 
-    // Çıkış IP'lerinin gerçek konumu (en fazla 4 paralel istek)
+    //Actual location of output IPs (up to 4 parallel requests)
     scan = await setScan({ phase: 'geo', found: passed.length, geoDone: 0 });
     let geoDone = 0;
     await mapLimit(passed, 4, async (item) => {
@@ -932,7 +926,7 @@ async function runScan(initial) {
     const autoNodes = kept.filter((n) => !manualKeys.has(n.host.toLowerCase() + ':' + n.port));
     const nodes = [...manual, ...autoNodes];
 
-    // Seçimi koru: eski seçili hâlâ çalışıyorsa kalsın; değilse aynı ülkeden ya da en hızlısı seçilir
+    //Keep selection: keep the old selected if it is still running; If not, choose the same country or the fastest one.
     const prevNode = state.nodes.find((n) => n.id === state.selectedNodeId) || null;
     let selectedNodeId = nodes.some((n) => n.id === state.selectedNodeId) ? state.selectedNodeId : null;
     if (!selectedNodeId) {
@@ -969,7 +963,7 @@ async function runScan(initial) {
         running: false,
         phase: 'error',
         finishedAt: Date.now(),
-        error: 'Tarama sırasında hata oluştu: ' + (err && err.message ? err.message : String(err))
+        error: 'Error occurred while scanning:' + (err && err.message ? err.message : String(err))
       });
     } catch (_) {
       /* yoksay */
@@ -986,10 +980,10 @@ async function startRefresh() {
     return { ok: true, started: false, scan: current, state: await getState() };
   }
   if (stored.connected) {
-    return { ok: false, error: 'Sunucuları yenilemek için önce bağlantıyı kesin.' };
+    return { ok: false, error: 'To refresh the servers, disconnect first.' };
   }
   if (probeInFlight) {
-    return { ok: false, error: 'Bağlantı denetimi sürüyor; birkaç saniye sonra tekrar deneyin.' };
+    return { ok: false, error: 'Connection checking is in progress; Try again after a few seconds.' };
   }
 
   opSeq++;
@@ -1043,9 +1037,8 @@ function clearWatchdog() {
 }
 
 /**
- * Yedek sunucu deneme sırası: önce mevcut sunucuyla aynı türden (otomatik/elle) ve
- * (otomatikse) aynı ülkeden olanlar, sonra diğer otomatikler (gecikmeye göre), en son elle eklenenler.
- */
+ * Replacement server try order: first the same type as the existing server (automatic/manual) and
+ * (if automatic), those from the same country, then other automatics (according to delay), lastly those added manually.*/
 function failoverCandidates(state, current, limit) {
   const others = state.nodes.filter((n) => n.id !== current.id);
   const isAuto = !!current.auto;
@@ -1060,7 +1053,7 @@ function failoverCandidates(state, current, limit) {
   indexed.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
     if (isAuto) return byLatency(a.n, b.n) || a.i - b.i;
-    return a.i - b.i; // elle eklenenlerde liste sırası korunur
+    return a.i - b.i; //List order is preserved for manual additions
   });
   return indexed.slice(0, limit).map((x) => x.n);
 }
@@ -1095,7 +1088,7 @@ async function onWatchdog() {
       return;
     }
 
-    // Yedek sunucu denemesi (sınırlı sayıda; önce aynı ülke/tür)
+    //Backup server trial (limited number; same country/type first)
     let failover = null;
     if (state.settings.autoFailover && state.nodes.length > 1) {
       for (const candidate of failoverCandidates(state, current, WATCHDOG_FAILOVER_ATTEMPTS)) {
@@ -1127,14 +1120,14 @@ async function onWatchdog() {
       return;
     }
 
-    // Çalışan alternatif yok: önceki sunucuyu geri uygula, hatayı işaretle
+    //No working alternative: reapply previous server, flag error
     try {
       await applyProxy(current, state.settings);
     } catch (_) {
       /* yoksay */
     }
     await setState({
-      lastError: 'Bağlantı doğrulanamadı. Sunucuya ulaşılamıyor olabilir.'
+      lastError: 'The connection could not be verified. The server may not be reachable.'
     });
     await setBadge('error');
   } finally {
@@ -1143,7 +1136,7 @@ async function onWatchdog() {
 }
 
 /* ------------------------------------------------------------------ */
-/* GitHub üzerinden otomatik güncelleme (hazır proxy listesi + sürüm)  */
+/*Automatic update via GitHub (ready proxy list + version)*/
 /* ------------------------------------------------------------------ */
 
 function compareVersions(a, b) {
@@ -1253,7 +1246,7 @@ async function saveUpdateInfo(patch) {
   return next;
 }
 
-/** GitHub'dan gelen hazır proxy listesini uygular (elle eklenenler ve seçim korunur). */
+/** Implements the ready proxy list from GitHub (manually added and selection preserved).*/
 async function applyRemoteSeed(valid) {
   const raw = await chrome.storage.local.get({ nodes: [], selectedNodeId: null });
   const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
@@ -1297,7 +1290,7 @@ async function checkSeedUpdate(options) {
   try {
     const data = await fetchRemoteJson(REMOTE_SEED_URL, 12000);
     const valid = validateRemoteSeed(data);
-    if (!valid) throw new Error('Uzaktaki hazır proxy listesi geçersiz veya çok kısa.');
+    if (!valid) throw new Error('The remote ready proxy list is invalid or too short.');
 
     let updated = false;
     let applied = null;
@@ -1339,11 +1332,11 @@ async function checkAppUpdate(options) {
   try {
     const manifest = await fetchRemoteJson(REMOTE_MANIFEST_URL, 10000);
     const latestVersion = String((manifest && manifest.version) || '');
-    if (!/^\d+\.\d+\.\d+/.test(latestVersion)) throw new Error('Sürüm bilgisi alınamadı.');
+    if (!/^\d+\.\d+\.\d+/.test(latestVersion)) throw new Error('Version information could not be obtained.');
     next.latestVersion = latestVersion;
     next.updateAvailable = compareVersions(latestVersion, currentVersion) > 0;
     next.releaseUrl = GITHUB_RELEASES_URL;
-    // Sürüm notları (best-effort; GitHub API hız sınırı olursa sessizce atlanır)
+    //Release notes (best-effort; silently skipped if GitHub API speed limits)
     try {
       const rel = await fetchRemoteJson(GITHUB_LATEST_RELEASE_URL, 8000);
       if (rel && rel.tag_name) {
@@ -1352,7 +1345,7 @@ async function checkAppUpdate(options) {
         next.notes = rel.body ? String(rel.body).slice(0, 1200) : '';
       }
     } catch (_) {
-      /* notlar isteğe bağlı */
+      /*notes optional*/
     }
     next.checking = false;
     next.lastSuccessAt = Date.now();
@@ -1366,7 +1359,7 @@ async function checkAppUpdate(options) {
 }
 
 async function runUpdateChecks(force) {
-  // Yazma-okuma yarışı olmaması için sırayla
+  //In order to avoid a writing-reading race,
   const seed = await checkSeedUpdate({ force: !!force });
   const app = await checkAppUpdate({ force: !!force });
   return {
@@ -1381,12 +1374,12 @@ function ensureUpdateAlarm() {
   try {
     chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: UPDATE_INTERVAL_MIN });
   } catch (_) {
-    /* alarmlar kullanılamıyorsa yoksay */
+    /*ignore alarms if unavailable*/
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Bağlan / kes / geri al                                              */
+/*Connect / disconnect / undo*/
 /* ------------------------------------------------------------------ */
 
 async function rollbackConnection(state, prev) {
@@ -1416,17 +1409,17 @@ async function rollbackConnection(state, prev) {
 
 async function connectNode(nodeId) {
   if (await isScanActive()) {
-    return { ok: false, error: 'Sunucular taranıyor. Lütfen tarama bitince tekrar deneyin.' };
+    return { ok: false, error: 'Servers are being scanned. Please try again when the scan is finished.' };
   }
 
   const state = await getState();
   const primary = state.nodes.find((n) => n.id === nodeId);
-  if (!primary) return { ok: false, error: 'Sunucu bulunamadı. Sunucuları yenileyin veya Ayarlar\'dan ekleyin.' };
+  if (!primary) return { ok: false, error: 'Server not found. Refresh servers or add them from Settings.' };
   if (!primary.host || !primary.port) return { ok: false, error: 'Sunucu adresi eksik.' };
 
   const prev = { connected: state.connected, selectedNodeId: state.selectedNodeId };
 
-  // Otomatik (ücretsiz) proxy ise: önce seçilen, olmazsa aynı ülkeden / en yakın diğer otomatikler
+  //If automatic (free) proxy: selected first, otherwise other automatics from the same country / closest
   const attempts = [{ node: primary, timeoutMs: PROBE_TIMEOUT_MS, primary: true }];
   if (primary.auto) {
     for (const alt of failoverCandidates(state, primary, AUTO_CONNECT_FALLBACKS)) {
@@ -1448,7 +1441,7 @@ async function connectNode(nodeId) {
           await enableWebrtcBlock(state);
         }
       } catch (err) {
-        lastError = 'Proxy ayarları uygulanamadı: ' + (err && err.message ? err.message : 'bilinmeyen hata');
+        lastError = 'Proxy settings could not be applied:' + (err && err.message ? err.message : 'bilinmeyen hata');
         continue;
       }
 
@@ -1472,9 +1465,9 @@ async function connectNode(nodeId) {
 
     await rollbackConnection(state, prev);
 
-    let error = lastError || 'Bağlanılamadı.';
+    let error = lastError || 'Could not connect.';
     if (attempts.length > 1) {
-      error = 'Denenen ' + attempts.length + ' sunucunun hiçbirine bağlanılamadı. Hazır proxy\'ler zamanla eskirebilir; "Sunucuları Yenile" düğmesini deneyin.';
+      error = 'Denenen ' + attempts.length + 'Could not connect to any of the servers. Ready-made proxies can become outdated over time; Try the "Refresh Servers" button.';
     }
     return { ok: false, error };
   } finally {
@@ -1503,7 +1496,7 @@ async function hardResetConnection() {
 }
 
 async function restoreOnStartup() {
-  // Service worker yeniden başladıysa yarıda kalan tarama ölü demektir
+  //If the service worker has restarted, the interrupted scan is dead
   const rawScan = await chrome.storage.local.get({ scan: null });
   if (rawScan.scan && rawScan.scan.running && !scanRunning) {
     await setState({
@@ -1513,7 +1506,7 @@ async function restoreOnStartup() {
         phase: 'error',
         finishedAt: Date.now(),
         updatedAt: Date.now(),
-        error: 'Tarama yarıda kesildi; tekrar deneyin.'
+        error: 'The scan was interrupted; try again.'
       }
     });
   }
@@ -1554,7 +1547,7 @@ async function initializeDefaults() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sunucu ve ayar işlemleri                                            */
+/*Server and settings operations*/
 /* ------------------------------------------------------------------ */
 
 async function saveNode(input) {
@@ -1568,7 +1561,7 @@ async function saveNode(input) {
   if (existing) {
     payload.id = existing.id;
     if (existing.auto && payload.auto === undefined) {
-      // Otomatik düğüm düzenleniyor: adres değişmediyse otomatik meta verileri koru
+      //Automatic node editing: preserve automatic metadata if address has not changed
       const parsed = parseHostInput(payload.host);
       const port = isValidPort(parsed.port) ? parsed.port : Number(payload.port);
       const sameEndpoint = parsed.host === existing.host &&
@@ -1581,7 +1574,7 @@ async function saveNode(input) {
         payload.city = existing.city;
         payload.isp = existing.isp;
         payload.source = existing.source;
-        payload.latencyMs = null; // gecikme yeniden ölçülmedi
+        payload.latencyMs = null; //delay not remeasured
       }
     }
   } else {
@@ -1594,7 +1587,7 @@ async function saveNode(input) {
     : normalizeNode(payload, true);
 
   if (!node) {
-    return { ok: false, error: 'Geçersiz sunucu bilgisi. Adres ve portu kontrol edin.' };
+    return { ok: false, error: 'Invalid server information. Check the address and port.' };
   }
 
   let nodes;
@@ -1611,12 +1604,12 @@ async function saveNode(input) {
 
   await setState({ nodes, selectedNodeId });
 
-  // Bağlıyken seçili sunucu düzenlendiyse yeni ayarları hemen uygula
+  //If the selected server has been edited while connected, apply new settings immediately
   if (state.connected && selectedNodeId === node.id) {
     try {
       await applyProxy(node, state.settings);
     } catch (err) {
-      return { ok: false, error: 'Sunucu kaydedildi ancak proxy ayarları uygulanamadı: ' + (err && err.message ? err.message : '') };
+      return { ok: false, error: 'The server was registered but proxy settings could not be applied:' + (err && err.message ? err.message : '') };
     }
   }
 
@@ -1714,7 +1707,7 @@ async function importData(payload) {
 async function runTestAndSave() {
   const state = await getState();
   if (!state.connected) {
-    return { ok: false, error: 'Önce bağlanın.' };
+    return { ok: false, error: 'Connect first.' };
   }
 
   const result = await runTest();
@@ -1731,7 +1724,7 @@ async function runTestAndSave() {
 async function selectNode(nodeId) {
   const state = await getState();
   if (state.connected) {
-    return { ok: false, error: 'Bağlıyken sunucu değiştirmek için bağlanmayı kullanın.' };
+    return { ok: false, error: 'Use connect to switch servers while connected.' };
   }
   const node = state.nodes.find((n) => n.id === nodeId);
   await setState({ selectedNodeId: node ? node.id : null });
@@ -1739,7 +1732,7 @@ async function selectNode(nodeId) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Mesaj yönlendirici                                                  */
+/*message router*/
 /* ------------------------------------------------------------------ */
 
 async function handleMessage(message) {
@@ -1775,7 +1768,7 @@ async function handleMessage(message) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Olay dinleyicileri (senkron olarak üst seviyede kayıt edilmeli)     */
+/*Event listeners (must be recorded synchronously at the top level)*/
 /* ------------------------------------------------------------------ */
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -1823,7 +1816,7 @@ chrome.runtime.onInstalled.addListener((details) => {
       .then(() => runUpdateChecks(false))
       .catch(() => {});
   } else {
-    // Güncelleme / paketlenmemiş öğeyi yeniden yükleme: yeni tohum listesi geldiyse hazır proxy'leri tazele
+    //Update/reload unpackaged: refresh ready proxies if new seed list arrives
     syncSeedOnBoot()
       .then(() => restoreOnStartup())
       .then(() => runUpdateChecks(false))

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Tünel — Kişisel Proxy",
+  "name": "Tünel — Personal Proxy",
   "short_name": "Tünel",
   "version": "1.2.0",
-  "description": "Hazır ücretsiz proxy'leri ülkeye göre seçip tek tıkla bağlanın ya da kendi sunucunuzu ekleyin. Reklamsız, hesapsız, kişisel.",
+  "description": "Connect with one click using country-grouped free proxies, or add your own server. Ad-free, no accounts, personal.",
   "minimum_chrome_version": "116",
   "permissions": [
     "proxy",
@@ -17,7 +17,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Tünel — Kişisel Proxy",
+    "default_title": "Tünel — Personal Proxy",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

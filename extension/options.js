@@ -25,8 +25,8 @@
   }
 
   /**
-   * Yapıştırılan adresi ayrıştırır: "https://vpn.ornek.com:8443/yol" -> host "vpn.ornek.com", port 8443.
-   * Adres içindeki port yoksa null döner (formdaki port alanı kullanılır).
+   * Parses a pasted address: "https://vpn.example.com:8443/path" -> host "vpn.example.com", port 8443.
+   * Returns null for the port when the address does not contain one (the form port field is used).
    */
   function parseHostInput(value) {
     let host = String(value || '').trim();
@@ -97,13 +97,13 @@
     try {
       const res = await chrome.runtime.sendMessage(message);
       if (!res || typeof res !== 'object') {
-        return { ok: false, error: 'Arka plandan yanıt alınamadı.' };
+        return { ok: false, error: 'No response from background.' };
       }
       return res;
     } catch (err) {
       return {
         ok: false,
-        error: err && err.message ? err.message : 'Bağlantı hatası'
+        error: err && err.message ? err.message : 'Connection error'
       };
     }
   }
@@ -118,7 +118,7 @@
     }, 3800);
   }
 
-  /* ---------------- Sunucu listesi ---------------- */
+  /* ---------------- Server list ---------------- */
 
   function renderNodes() {
     const nodes = state && Array.isArray(state.nodes) ? state.nodes : [];
@@ -146,14 +146,14 @@
       if (selected) {
         const badge = document.createElement('span');
         badge.className = 'badge';
-        badge.textContent = 'Seçili';
+        badge.textContent = 'Selected';
         top.appendChild(badge);
       }
 
       if (n.auto) {
         const autoBadge = document.createElement('span');
         autoBadge.className = 'badge ready';
-        autoBadge.textContent = 'Hazır';
+        autoBadge.textContent = 'Ready';
         top.appendChild(autoBadge);
 
         const cc = n.countryCode || '';
@@ -193,13 +193,13 @@
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn btn-small btn-secondary';
-      editBtn.textContent = 'Düzenle';
+      editBtn.textContent = 'Edit';
       editBtn.addEventListener('click', () => startEdit(n.id));
 
       const deleteBtn = document.createElement('button');
       deleteBtn.type = 'button';
       deleteBtn.className = 'btn btn-small btn-danger';
-      deleteBtn.textContent = 'Sil';
+      deleteBtn.textContent = 'Delete';
       deleteBtn.addEventListener('click', () => removeNode(n));
 
       actions.appendChild(editBtn);
@@ -227,10 +227,10 @@
     els.nodePort.value = '8443';
     els.nodeScheme.value = 'https';
     els.nodePassword.type = 'password';
-    els.togglePass.textContent = 'Göster';
-    els.togglePass.setAttribute('aria-label', 'Şifreyi göster');
-    els.formTitle.textContent = 'Yeni Sunucu';
-    els.saveNodeBtn.textContent = 'Sunucuyu Kaydet';
+    els.togglePass.textContent = 'Show';
+    els.togglePass.setAttribute('aria-label', 'Show password');
+    els.formTitle.textContent = 'New Server';
+    els.saveNodeBtn.textContent = 'Save Server';
     els.cancelEditBtn.hidden = true;
     clearFormError();
   }
@@ -247,10 +247,10 @@
     els.nodeUsername.value = node.username || '';
     els.nodePassword.value = node.password || '';
     els.nodePassword.type = 'password';
-    els.togglePass.textContent = 'Göster';
-    els.togglePass.setAttribute('aria-label', 'Şifreyi göster');
-    els.formTitle.textContent = 'Sunucuyu Düzenle';
-    els.saveNodeBtn.textContent = 'Değişiklikleri Kaydet';
+    els.togglePass.textContent = 'Show';
+    els.togglePass.setAttribute('aria-label', 'Show password');
+    els.formTitle.textContent = 'Edit Server';
+    els.saveNodeBtn.textContent = 'Save Changes';
     els.cancelEditBtn.hidden = false;
     clearFormError();
 
@@ -261,19 +261,19 @@
   }
 
   async function removeNode(node) {
-    const ok = window.confirm('"' + node.name + '" sunucusu silinsin mi?');
+    const ok = window.confirm('Delete server "' + node.name + '"?');
     if (!ok) return;
 
     const res = await send({ type: 'deleteNode', id: node.id });
     if (!res.ok) {
-      showToast(res.error || 'Sunucu silinemedi.', 'error');
+      showToast(res.error || 'Could not delete server.', 'error');
       return;
     }
 
     state = res.state;
     if (els.nodeId.value === node.id) resetNodeForm();
     renderNodes();
-    showToast('Sunucu silindi.', 'ok');
+    showToast('Server deleted.', 'ok');
   }
 
   async function onNodeSubmit(event) {
@@ -291,19 +291,19 @@
     const password = username ? els.nodePassword.value : '';
 
     if (!host) {
-      showFormError('Sunucu adresi gerekli.');
+      showFormError('Server address is required.');
       return;
     }
     if (/[\s/:?#@]/.test(host)) {
-      showFormError('Sunucu adresi geçersiz. Yalnızca alan adı veya IP yazın (örn. vpn.ornek.com).');
+      showFormError('Invalid server address. Enter only a domain or IP (e.g. vpn.example.com).');
       return;
     }
     if (!isValidPort(port)) {
-      showFormError('Port 1 ile 65535 arasında bir tam sayı olmalı.');
+      showFormError('Port must be an integer between 1 and 65535.');
       return;
     }
     if (username && !password) {
-      showFormError('Kullanıcı adı girdiyseniz şifre de gerekli.');
+      showFormError('If you enter a username, a password is also required.');
       return;
     }
 
@@ -322,17 +322,17 @@
     els.saveNodeBtn.disabled = false;
 
     if (!res.ok) {
-      showFormError(res.error || 'Sunucu kaydedilemedi.');
+      showFormError(res.error || 'Could not save server.');
       return;
     }
 
     state = res.state;
     resetNodeForm();
     renderNodes();
-    showToast('Sunucu kaydedildi.', 'ok');
+    showToast('Server saved.', 'ok');
   }
 
-  /* ---------------- Hazır sunucu taraması ---------------- */
+  /* ---------------- Ready-server scan ---------------- */
 
   function isScanRunning() {
     return !!(state && state.scan && state.scan.running);
@@ -346,24 +346,24 @@
     els.scanBox.hidden = !running;
     els.scanBtn.disabled = running;
     els.scanBtn.classList.toggle('scanning', running);
-    els.scanBtnText.textContent = running ? 'Taranıyor…' : 'Hazır Sunucuları Yenile';
+    els.scanBtnText.textContent = running ? 'Scanning…' : 'Refresh Ready Servers';
 
     if (!running) return;
 
-    let text = 'Proxy listeleri indiriliyor…';
+    let text = 'Downloading proxy lists…';
     let pct = 8;
     if (scan.phase === 'test') {
       const total = Number(scan.total) || 0;
       const tested = Number(scan.tested) || 0;
       text = total
-        ? 'Sunucular taranıyor: ' + tested + '/' + total + ' · ' + (Number(scan.found) || 0) + ' çalışan'
-        : 'Sunucular taranıyor…';
+        ? 'Scanning servers: ' + tested + '/' + total + ' · ' + (Number(scan.found) || 0) + ' working'
+        : 'Scanning servers…';
       pct = total ? Math.max(8, Math.min(100, Math.round((tested / total) * 100))) : 8;
     } else if (scan.phase === 'geo') {
-      text = 'Konum bilgileri alınıyor… (' + (Number(scan.geoDone) || 0) + '/' + (Number(scan.found) || 0) + ')';
+      text = 'Fetching location info… (' + (Number(scan.geoDone) || 0) + '/' + (Number(scan.found) || 0) + ')';
       pct = 100;
     }
-    if (scan.cancelling) text = 'İptal ediliyor…';
+    if (scan.cancelling) text = 'Cancelling…';
     els.scanText.textContent = text;
     els.scanFill.style.width = pct + '%';
     els.scanCancel.disabled = !!scan.cancelling;
@@ -374,7 +374,7 @@
     if (!state || isScanRunning()) return;
     const res = await send({ type: 'refreshNodes' });
     if (!res.ok) {
-      showToast(res.error || 'Tarama başlatılamadı.', 'error');
+      showToast(res.error || 'Could not start scan.', 'error');
       return;
     }
     if (res.state) {
@@ -404,13 +404,13 @@
       const auto = state && Array.isArray(state.nodes) ? state.nodes.filter((n) => n.auto) : [];
       const countries = new Set(auto.map((n) => n.countryCode).filter(Boolean)).size;
       showToast(
-        auto.length + ' çalışan proxy bulundu' + (countries ? ' (' + countries + ' ülke)' : '') + ' ve listeye eklendi.',
+        auto.length + ' working proxies found' + (countries ? ' (' + countries + ' countries)' : '') + ' and added to the list.',
         'ok'
       );
     }
   }
 
-  /* ---------------- Ayarlar ---------------- */
+  /* ---------------- Settings ---------------- */
 
   function fillSettings() {
     if (!state || settingsDirty) return;
@@ -422,13 +422,13 @@
     if (els.checkAppUpdates) els.checkAppUpdates.checked = s.checkAppUpdates !== false;
   }
 
-  /* ---------------- Güncellemeler ---------------- */
+  /* ---------------- Updates ---------------- */
 
   function formatUpdateTime(ts) {
     try {
       const d = new Date(Number(ts));
       if (Number.isNaN(d.getTime())) return '';
-      return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return d.toLocaleString('en-US', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     } catch (_) {
       return '';
     }
@@ -447,10 +447,10 @@
     if (els.updateSeedInfo) {
       const parts = [];
       const bundled = window.TUNEL_SEED_META;
-      if (bundled && bundled.count) parts.push('Yerleşik: ' + bundled.count + ' proxy / ' + bundled.countries + ' ülke');
+      if (bundled && bundled.count) parts.push('Built-in: ' + bundled.count + ' proxies / ' + bundled.countries + ' countries');
       if (seed && (seed.count || seed.version)) {
-        parts.push('GitHub listesi: ' + (seed.count || '?') + ' proxy' + (seed.countries ? ' / ' + seed.countries + ' ülke' : ''));
-        if (seed.lastSuccessAt) parts.push('son denetim ' + formatUpdateTime(seed.lastSuccessAt));
+        parts.push('GitHub list: ' + (seed.count || '?') + ' proxies' + (seed.countries ? ' / ' + seed.countries + ' countries' : ''));
+        if (seed.lastSuccessAt) parts.push('last check ' + formatUpdateTime(seed.lastSuccessAt));
       }
       els.updateSeedInfo.textContent = parts.join(' · ');
     }
@@ -459,10 +459,10 @@
       const show = !!(app && app.updateAvailable);
       els.appUpdateBanner.hidden = !show;
       if (show) {
-        if (els.appUpdateTitle) els.appUpdateTitle.textContent = 'Yeni sürüm var: v' + app.latestVersion;
+        if (els.appUpdateTitle) els.appUpdateTitle.textContent = 'New version available: v' + app.latestVersion;
         if (els.appUpdateNotes) {
           const notes = String(app.notes || '').trim();
-          els.appUpdateNotes.textContent = notes ? notes.slice(0, 400) : 'GitHub Releases sayfasında sürüm notları ve indirilebilir paket var.';
+          els.appUpdateNotes.textContent = notes ? notes.slice(0, 400) : 'The GitHub Releases page has release notes and a downloadable package.';
         }
         if (els.appUpdateLink && app.releaseUrl) els.appUpdateLink.href = app.releaseUrl;
       }
@@ -470,11 +470,11 @@
 
     if (els.updateStatus && !els.updateStatus.dataset.busy) {
       const bits = [];
-      if (seed && seed.error) bits.push('Proxy listesi: ' + seed.error);
-      else if (seed && seed.updated && seed.appliedCount) bits.push(seed.appliedCount + ' güncel hazır proxy işlendi.');
-      if (app && app.error) bits.push('Sürüm denetimi: ' + app.error);
-      else if (app && app.updateAvailable) bits.push('Yeni sürüm hazır: v' + app.latestVersion);
-      else if (app && app.lastSuccessAt) bits.push('Sürüm güncel (v' + (app.currentVersion || version) + ').');
+      if (seed && seed.error) bits.push('Proxy list: ' + seed.error);
+      else if (seed && seed.updated && seed.appliedCount) bits.push(seed.appliedCount + ' updated ready proxies processed.');
+      if (app && app.error) bits.push('Version check: ' + app.error);
+      else if (app && app.updateAvailable) bits.push('New version ready: v' + app.latestVersion);
+      else if (app && app.lastSuccessAt) bits.push('Version up to date (v' + (app.currentVersion || version) + ').');
       els.updateStatus.textContent = bits.join(' ');
     }
   }
@@ -483,12 +483,12 @@
     const value = !!input.checked;
     const res = await send({ type: 'saveSettings', settings: { [kind]: value } });
     if (!res.ok) {
-      showToast(res.error || 'Ayar kaydedilemedi.', 'error');
+      showToast(res.error || 'Could not save setting.', 'error');
       input.checked = !value;
       return;
     }
     state = res.state;
-    showToast('Güncelleme ayarı kaydedildi.', 'ok');
+    showToast('Update setting saved.', 'ok');
   }
 
   async function onCheckUpdates() {
@@ -496,21 +496,21 @@
     els.checkUpdatesBtn.disabled = true;
     if (els.updateStatus) {
       els.updateStatus.dataset.busy = '1';
-      els.updateStatus.textContent = 'GitHub üzerinden güncellemeler denetleniyor…';
+      els.updateStatus.textContent = 'Checking for updates on GitHub…';
     }
     const res = await send({ type: 'checkUpdates', force: true });
     els.checkUpdatesBtn.disabled = false;
     if (els.updateStatus) delete els.updateStatus.dataset.busy;
     if (!res.ok) {
-      if (els.updateStatus) els.updateStatus.textContent = res.error || 'Denetim başarısız.';
+      if (els.updateStatus) els.updateStatus.textContent = res.error || 'Check failed.';
       return;
     }
     if (res.updateInfo) state.updateInfo = res.updateInfo;
     renderUpdateInfo();
     const seedMsg = res.seed && res.seed.updated
-      ? 'Hazır proxy listesi güncellendi (' + (res.seed.updateInfo?.seed?.appliedCount || '') + ' proxy). '
+      ? 'Ready proxy list updated (' + (res.seed.updateInfo?.seed?.appliedCount || '') + ' proxies). '
       : '';
-    const appMsg = res.app && res.app.updateAvailable ? 'Yeni sürüm bulundu.' : 'Sürümünüz güncel.';
+    const appMsg = res.app && res.app.updateAvailable ? 'New version found.' : 'Your version is up to date.';
     if (els.updateStatus) els.updateStatus.textContent = seedMsg + appMsg;
   }
 
@@ -533,17 +533,17 @@
     els.saveSettingsBtn.disabled = false;
 
     if (!res.ok) {
-      showToast(res.error || 'Ayarlar kaydedilemedi.', 'error');
+      showToast(res.error || 'Could not save settings.', 'error');
       return;
     }
 
     state = res.state;
     settingsDirty = false;
     fillSettings();
-    showToast('Ayarlar kaydedildi.', 'ok');
+    showToast('Settings saved.', 'ok');
   }
 
-  /* ---------------- Yedekleme ---------------- */
+  /* ---------------- Backup ---------------- */
 
   function onExport() {
     if (!state) return;
@@ -561,12 +561,12 @@
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'tunel-yedek.json';
+    link.download = 'tunel-backup.json';
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Yedek indirildi. Dosya proxy şifrelerini içerir.', 'ok');
+    showToast('Backup downloaded. The file contains proxy passwords.', 'ok');
   }
 
   async function onImportChange() {
@@ -579,33 +579,33 @@
       try {
         data = JSON.parse(text);
       } catch (_) {
-        throw new Error('Dosya geçerli bir JSON değil.');
+        throw new Error('File is not valid JSON.');
       }
       if (!data || typeof data !== 'object' || !Array.isArray(data.nodes)) {
-        throw new Error('Yedek dosyası tanınmadı (nodes alanı yok).');
+        throw new Error('Unrecognized backup file (missing nodes field).');
       }
       const ok = window.confirm(
-        'Mevcut sunucularınız ve ayarlarınız yedekle değiştirilecek. Devam edilsin mi?'
+        'Your current servers and settings will be replaced by the backup. Continue?'
       );
       if (!ok) return;
 
       const res = await send({ type: 'importData', data });
-      if (!res.ok) throw new Error(res.error || 'Yedek yüklenemedi.');
+      if (!res.ok) throw new Error(res.error || 'Could not load backup.');
 
       state = res.state;
       settingsDirty = false;
       resetNodeForm();
       renderNodes();
       fillSettings();
-      showToast('Yedek yüklendi. Etkin bağlantı kesildi.', 'ok');
+      showToast('Backup loaded. Active connection was disconnected.', 'ok');
     } catch (err) {
-      showToast(err && err.message ? err.message : 'Yedek yüklenemedi.', 'error');
+      showToast(err && err.message ? err.message : 'Could not load backup.', 'error');
     } finally {
       els.importFile.value = '';
     }
   }
 
-  /* ---------------- Olaylar ve başlangıç ---------------- */
+  /* ---------------- Events and startup ---------------- */
 
   function bind() {
     els.form.addEventListener('submit', onNodeSubmit);
@@ -614,8 +614,8 @@
     els.togglePass.addEventListener('click', () => {
       const show = els.nodePassword.type === 'password';
       els.nodePassword.type = show ? 'text' : 'password';
-      els.togglePass.textContent = show ? 'Gizle' : 'Göster';
-      els.togglePass.setAttribute('aria-label', show ? 'Şifreyi gizle' : 'Şifreyi göster');
+      els.togglePass.textContent = show ? 'Hide' : 'Show';
+      els.togglePass.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
 
     els.settingsForm.addEventListener('submit', onSettingsSubmit);
@@ -675,7 +675,7 @@
     bind();
     const res = await send({ type: 'state' });
     if (!res.ok) {
-      showToast(res.error || 'Durum okunamadı.', 'error');
+      showToast(res.error || 'Could not read state.', 'error');
       return;
     }
     state = res.state;

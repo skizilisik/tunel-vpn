@@ -67,7 +67,7 @@ code {
   gap: 10px;
 }
 
-/* Üst bar */
+/* Top bar */
 
 .topbar {
   display: flex;
@@ -163,7 +163,7 @@ code {
   cursor: default;
 }
 
-/* Hero kartı */
+/* Hero card */
 
 .hero {
   background: var(--surface);
@@ -394,7 +394,7 @@ code {
   display: none;
 }
 
-/* Boş durum */
+/* Empty state */
 
 .empty {
   background: #f8fafc;
@@ -549,7 +549,7 @@ code {
   border-color: #cbd5e1;
 }
 
-/* Bilgi kartı */
+/* Info card */
 
 .info-card {
   background: var(--surface);
@@ -666,7 +666,7 @@ code {
   line-height: 1.45;
 }
 
-/* Uyarı ve ipucu */
+/* Alert and hint */
 
 .alert.info {
   background: #eff6ff;

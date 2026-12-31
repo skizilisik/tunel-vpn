@@ -53,7 +53,7 @@
     els.updateBanner.hidden = !show;
     if (show) {
       if (els.updateBannerText) {
-        els.updateBannerText.textContent = 'Yeni sürüm: v' + app.latestVersion;
+        els.updateBannerText.textContent = 'New version: v' + app.latestVersion;
       }
       if (els.updateBannerLink && app.releaseUrl) els.updateBannerLink.href = app.releaseUrl;
     }
@@ -63,13 +63,13 @@
     try {
       const res = await chrome.runtime.sendMessage(message);
       if (!res || typeof res !== 'object') {
-        return { ok: false, error: 'Arka plandan yanıt alınamadı.' };
+        return { ok: false, error: 'No response from background.' };
       }
       return res;
     } catch (err) {
       return {
         ok: false,
-        error: err && err.message ? err.message : 'Bağlantı hatası'
+        error: err && err.message ? err.message : 'Connection error'
       };
     }
   }
@@ -97,9 +97,9 @@
   }
 
   /**
-   * Düğümleri seçim listesi için gruplara ayırır:
-   *  - elle eklenenler: "Kendi sunucularım"
-   *  - otomatikler: ülke başına bir grup (bayrak + Türkçe ülke adı), en hızlı ülke en üstte
+   * Groups nodes for the selection list:
+   *  - manual entries: "My servers"
+   *  - automatic entries: one group per country (flag + English country name), fastest country first
    */
   function buildGroups(nodes) {
     const manual = nodes.filter((n) => !n.auto);
@@ -107,7 +107,7 @@
     const groups = [];
 
     if (manual.length) {
-      groups.push({ key: 'manual', label: 'Kendi sunucularım', nodes: manual.slice() });
+      groups.push({ key: 'manual', label: 'My servers', nodes: manual.slice() });
     }
 
     const byCountry = new Map();
@@ -120,7 +120,7 @@
     const countryGroups = [];
     for (const [cc, list] of byCountry.entries()) {
       list.sort(byLatency);
-      const name = countryName(cc, list[0].country) || 'Diğer';
+      const name = countryName(cc, list[0].country) || 'Other';
       const flag = flagEmoji(cc);
       countryGroups.push({
         key: 'cc-' + (cc || 'xx'),
@@ -129,7 +129,7 @@
         best: latencyOf(list[0]) ?? 1e9
       });
     }
-    countryGroups.sort((a, b) => a.best - b.best || a.label.localeCompare(b.label, 'tr'));
+    countryGroups.sort((a, b) => a.best - b.best || a.label.localeCompare(b.label, 'en'));
 
     return groups.concat(countryGroups);
   }
@@ -201,20 +201,20 @@
       return;
     }
     els.scanBox.hidden = false;
-    let text = 'Proxy listeleri indiriliyor…';
+    let text = 'Downloading proxy lists…';
     let pct = 8;
     if (scan.phase === 'test') {
       const total = Number(scan.total) || 0;
       const tested = Number(scan.tested) || 0;
       text = total
-        ? 'Sunucular taranıyor: ' + tested + '/' + total + ' · ' + (Number(scan.found) || 0) + ' çalışan'
-        : 'Sunucular taranıyor…';
+        ? 'Testing servers: ' + tested + '/' + total + ' · ' + (Number(scan.found) || 0) + ' working'
+        : 'Testing servers…';
       pct = total ? Math.max(8, Math.min(100, Math.round((tested / total) * 100))) : 8;
     } else if (scan.phase === 'geo') {
-      text = 'Konum bilgileri alınıyor… (' + (Number(scan.geoDone) || 0) + '/' + (Number(scan.found) || 0) + ')';
+      text = 'Fetching location info… (' + (Number(scan.geoDone) || 0) + '/' + (Number(scan.found) || 0) + ')';
       pct = 100;
     }
-    if (scan.cancelling) text = 'İptal ediliyor…';
+    if (scan.cancelling) text = 'Cancelling…';
     els.scanText.textContent = text;
     els.scanFill.style.width = pct + '%';
     els.scanCancel.disabled = !!scan.cancelling;
@@ -231,7 +231,7 @@
     const selected =
       nodes.find((n) => n.id === state.selectedNodeId) || (hasNodes ? nodes[0] : null);
 
-    // Sunucu listesi (ülkeye göre gruplu)
+    // Server list (grouped by country)
     if (hasNodes) {
       renderSelect(nodes, selected);
       els.nodeSelect.disabled = !!busy || nodes.length < 2 || scanning;
@@ -242,8 +242,8 @@
     const autoNodes = nodes.filter((n) => n.auto);
     if (hasNodes && autoNodes.length) {
       const countries = new Set(autoNodes.map((n) => n.countryCode).filter(Boolean)).size;
-      let meta = autoNodes.length + ' hazır proxy · ' + countries + ' ülke';
-      if (state.autoUpdatedAt) meta += ' · ' + formatTime(state.autoUpdatedAt) + ' güncellendi';
+      let meta = autoNodes.length + ' ready proxies · ' + countries + ' countries';
+      if (state.autoUpdatedAt) meta += ' · updated ' + formatTime(state.autoUpdatedAt);
       els.serverMeta.textContent = meta;
       els.serverMeta.hidden = false;
     } else {
@@ -256,53 +256,53 @@
     els.emptyState.hidden = hasNodes;
     els.scanBtn.disabled = scanning;
 
-    // Durum
+    // Status
     let pillClass = 'off';
-    let statusText = 'Bağlı değil';
+    let statusText = 'Not connected';
     if (busy === 'connecting') {
       pillClass = 'warn';
-      statusText = 'Bağlanıyor…';
+      statusText = 'Connecting…';
     } else if (busy === 'disconnecting') {
       pillClass = 'warn';
-      statusText = 'Kesiliyor…';
+      statusText = 'Disconnecting…';
     } else if (connected && state.lastError) {
       pillClass = 'warn';
-      statusText = 'Bağlı — sorunlu';
+      statusText = 'Connected — issues';
     } else if (connected) {
       pillClass = 'ok';
-      statusText = 'Bağlı';
+      statusText = 'Connected';
     }
     els.statusPill.className = 'pill ' + pillClass;
     els.statusText.textContent = statusText;
     els.statusNode.textContent = selected && (connected || busy) ? selected.name : '';
 
-    // Ana düğme
+    // Main button
     els.toggleBtn.classList.toggle('connected', connected && !busy);
     els.toggleBtn.classList.toggle('busy', !!busy);
     els.toggleBtn.disabled = !!busy || !hasNodes || scanning;
     els.toggleText.textContent =
       busy === 'connecting'
-        ? 'Bağlanıyor…'
+        ? 'Connecting…'
         : busy === 'disconnecting'
-          ? 'Kesiliyor…'
+          ? 'Disconnecting…'
           : connected
-            ? 'Bağlantıyı Kes'
-            : 'Bağlan';
+            ? 'Disconnect'
+            : 'Connect';
 
-    // Sunucuları yenile düğmesi (tarama sürerken devre dışı)
+    // Refresh-servers button (disabled while a scan is running)
     els.refreshNodesBtn.disabled = !!busy || scanning;
     els.refreshNodesBtn.classList.toggle('spinning', scanning);
 
-    // Tarama kutusu
+    // Scan box
     renderScan();
 
-    // Bilgi kartı / ipucu
+    // Info card / hint
     els.infoCard.hidden = !connected;
     els.hint.hidden = !hasNodes || connected || !!busy || scanning;
 
     if (connected) {
       const exit = state.lastExit || {};
-      els.infoIp.textContent = exit.ip || (testing ? 'Test ediliyor…' : '—');
+      els.infoIp.textContent = exit.ip || (testing ? 'Testing…' : '—');
 
       const locParts = [];
       if (exit.country) {
@@ -312,9 +312,9 @@
       if (exit.city) locParts.push(exit.city);
       const locText = locParts.join(' · ');
 
-      els.infoLocation.textContent = locText || (testing ? 'Test ediliyor…' : '—');
+      els.infoLocation.textContent = locText || (testing ? 'Testing…' : '—');
       els.rowLocation.hidden = !locText && !testing;
-      els.infoIsp.textContent = exit.isp || (testing ? 'Test ediliyor…' : '—');
+      els.infoIsp.textContent = exit.isp || (testing ? 'Testing…' : '—');
       els.rowIsp.hidden = !exit.isp && !testing;
       els.infoLatency.textContent =
         typeof exit.latencyMs === 'number' ? exit.latencyMs + ' ms' : '—';
@@ -328,7 +328,7 @@
       els.autoNote.hidden = true;
     }
 
-    // Uyarı
+    // Alert
     let alertToShow = alertMsg;
     if (!alertToShow && connected && state.lastError) {
       alertToShow = { text: state.lastError, type: 'warn' };
@@ -350,7 +350,7 @@
       state = res.state;
       lastScanRunning = isScanRunning();
     } else {
-      alertMsg = { text: res.error || 'Durum okunamadı.', type: 'error' };
+      alertMsg = { text: res.error || 'Could not read state.', type: 'error' };
     }
     render();
   }
@@ -367,7 +367,7 @@
       const auto = (state && Array.isArray(state.nodes) ? state.nodes : []).filter((n) => n.auto);
       const countries = new Set(auto.map((n) => n.countryCode).filter(Boolean)).size;
       alertMsg = {
-        text: auto.length + ' çalışan proxy bulundu' + (countries ? ' (' + countries + ' ülke)' : '') + ' ve listeye eklendi.',
+        text: auto.length + ' working proxies found' + (countries ? ' (' + countries + ' countries)' : '') + ' and added to the list.',
         type: 'info'
       };
     }
@@ -379,7 +379,7 @@
     const manual = !!(options && options.manual);
     if (!state || !state.connected || testing) return;
 
-    // Çok taze ve zengin bir sonuç varsa otomatik testi atla
+    // Skip the automatic test when a fresh, rich result already exists
     if (
       !manual &&
       state.lastExit &&
@@ -403,7 +403,7 @@
       if (manual) alertMsg = null;
     } else {
       if (res.state) state = res.state;
-      alertMsg = { text: res.error || 'Bağlantı testi başarısız.', type: 'error' };
+      alertMsg = { text: res.error || 'Connection test failed.', type: 'error' };
     }
     render();
   }
@@ -424,8 +424,8 @@
       if (res.switchedTo && res.switchedTo !== nodeId) {
         const alt = state.nodes.find((n) => n.id === res.switchedTo);
         alertMsg = {
-          text: (requested ? requested.name : 'Seçilen sunucu') + ' yanıt vermedi; ' +
-            (alt ? alt.name : 'çalışan başka bir sunucu') + ' sunucusuna geçildi.',
+          text: (requested ? requested.name : 'Selected server') + ' did not respond; switched to ' +
+            (alt ? alt.name : 'another working server') + '.',
           type: 'info'
         };
       }
@@ -434,7 +434,7 @@
     } else {
       const st = await send({ type: 'state' });
       if (st.ok) state = st.state;
-      alertMsg = { text: res.error || 'Bağlanılamadı.', type: 'error' };
+      alertMsg = { text: res.error || 'Could not connect.', type: 'error' };
       render();
     }
   }
@@ -453,7 +453,7 @@
       if (res.ok) {
         state = res.state;
       } else {
-        alertMsg = { text: res.error || 'Bağlantı kesilemedi.', type: 'error' };
+        alertMsg = { text: res.error || 'Could not disconnect.', type: 'error' };
         const st = await send({ type: 'state' });
         if (st.ok) state = st.state;
       }
@@ -478,7 +478,7 @@
 
     const res = await send({ type: 'setSelected', nodeId });
     if (res.ok) state = res.state;
-    else alertMsg = { text: res.error || 'Sunucu seçilemedi.', type: 'error' };
+    else alertMsg = { text: res.error || 'Could not select server.', type: 'error' };
     render();
   }
 
@@ -487,7 +487,7 @@
     alertMsg = null;
     const res = await send({ type: 'refreshNodes' });
     if (!res.ok) {
-      alertMsg = { text: res.error || 'Tarama başlatılamadı.', type: 'error' };
+      alertMsg = { text: res.error || 'Could not start scan.', type: 'error' };
       render();
       return;
     }
@@ -525,7 +525,7 @@
       });
     }
 
-    // Arka plandaki tarama / bağlantı değişikliklerini canlı yansıt
+    // Reflect background scan/connection changes live
     if (chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !state) return;

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,10 +18,10 @@
         </div>
         <div class="brand-text">
           <div class="brand-name">Tünel</div>
-          <div class="brand-sub">Kişisel proxy</div>
+          <div class="brand-sub">Personal proxy</div>
         </div>
       </div>
-      <button id="open-options" class="icon-btn" type="button" title="Ayarlar" aria-label="Ayarlar">
+      <button id="open-options" class="icon-btn" type="button" title="Settings" aria-label="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.98 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.98a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9c.12.61.65 1.03 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.97z"/>
@@ -31,21 +31,21 @@
 
     <div id="update-banner" class="update-banner" hidden>
       <span class="update-dot" aria-hidden="true"></span>
-      <span id="update-banner-text" class="update-text">Yeni sürüm var.</span>
-      <a id="update-banner-link" class="update-link" href="https://github.com/skizilisik/tunel-vpn/releases" target="_blank" rel="noopener">İndir</a>
-      <button id="update-banner-close" class="update-close" type="button" aria-label="Kapat">&times;</button>
+      <span id="update-banner-text" class="update-text">A new version is available.</span>
+      <a id="update-banner-link" class="update-link" href="https://github.com/skizilisik/tunel-vpn/releases" target="_blank" rel="noopener">Download</a>
+      <button id="update-banner-close" class="update-close" type="button" aria-label="Close">&times;</button>
     </div>
 
-    <section class="hero" aria-label="Bağlantı durumu">
+    <section class="hero" aria-label="Connection status">
       <div class="status-row">
-        <span id="status-pill" class="pill off"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">Bağlı değil</span></span>
+        <span id="status-pill" class="pill off"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">Disconnected</span></span>
         <span id="status-node" class="status-node"></span>
       </div>
 
       <div class="server-row">
-        <label class="sr-only" for="node-select">Sunucu</label>
-        <select id="node-select" class="select" aria-label="Sunucu seç"></select>
-        <button id="refresh-nodes-btn" class="icon-btn refresh-btn" type="button" title="Sunucuları yenile (yeni çalışan proxy'ler bul)" aria-label="Sunucuları yenile">
+        <label class="sr-only" for="node-select">Server</label>
+        <select id="node-select" class="select" aria-label="Select server"></select>
+        <button id="refresh-nodes-btn" class="icon-btn refresh-btn" type="button" title="Refresh servers (find new working proxies)" aria-label="Refresh servers">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
             <path d="M21 3v6h-6"/>
@@ -62,32 +62,32 @@
           </svg>
           <span class="spinner"></span>
         </span>
-        <span id="toggle-text">Bağlan</span>
+        <span id="toggle-text">Connect</span>
       </button>
     </section>
 
     <section id="scan-box" class="scan-box" hidden aria-live="polite">
       <div class="scan-head">
         <span class="scan-spinner" aria-hidden="true"></span>
-        <span id="scan-text" class="scan-text">Sunucular taranıyor…</span>
-        <button id="scan-cancel" class="link-btn" type="button">İptal</button>
+        <span id="scan-text" class="scan-text">Scanning servers…</span>
+        <button id="scan-cancel" class="link-btn" type="button">Cancel</button>
       </div>
       <div class="scan-bar" aria-hidden="true"><div id="scan-fill" class="scan-fill"></div></div>
     </section>
 
     <section id="empty-state" class="empty" hidden>
-      <div class="empty-title">Henüz sunucu yok</div>
-      <p class="empty-text">Ücretsiz proxy listelerini tarayıp çalışanları otomatik ekleyelim ya da kendi sunucunuzu ekleyin.</p>
+      <div class="empty-title">No servers yet</div>
+      <p class="empty-text">Scan free proxy lists and add working servers automatically, or add your own server.</p>
       <div class="empty-actions">
-        <button id="scan-btn" class="btn btn-primary" type="button">Hazır Sunucuları Bul</button>
-        <button id="add-server-btn" class="btn btn-secondary" type="button">Kendi Sunucumu Ekle</button>
+        <button id="scan-btn" class="btn btn-primary" type="button">Find Available Servers</button>
+        <button id="add-server-btn" class="btn btn-secondary" type="button">Add My Own Server</button>
       </div>
     </section>
 
-    <section id="info-card" class="info-card" hidden aria-label="Bağlantı bilgisi">
+    <section id="info-card" class="info-card" hidden aria-label="Connection details">
       <div class="info-head">
-        <span class="info-title">Bağlantı bilgisi</span>
-        <button id="refresh-btn" class="icon-btn small" type="button" title="Yenile" aria-label="Bağlantıyı test et">
+        <span class="info-title">Connection details</span>
+        <button id="refresh-btn" class="icon-btn small" type="button" title="Refresh" aria-label="Test connection">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
             <path d="M21 3v6h-6"/>
@@ -96,35 +96,35 @@
       </div>
       <dl class="info-grid">
         <div class="info-row">
-          <dt>Çıkış IP</dt>
+          <dt>Exit IP</dt>
           <dd id="info-ip" class="mono">—</dd>
         </div>
         <div class="info-row" id="row-location">
-          <dt>Konum</dt>
+          <dt>Location</dt>
           <dd id="info-location">—</dd>
         </div>
         <div class="info-row" id="row-isp">
-          <dt>Sağlayıcı</dt>
+          <dt>Provider</dt>
           <dd id="info-isp">—</dd>
         </div>
         <div class="info-row">
-          <dt>Gecikme</dt>
+          <dt>Latency</dt>
           <dd id="info-latency">—</dd>
         </div>
       </dl>
-      <div id="auto-note" class="auto-note" hidden>Hazır proxy üçüncü tarafa aittir. HTTPS siteler uçtan uca şifreli kalır; yine de hassas hesaplarda kendi sunucunuzu tercih edin.</div>
+      <div id="auto-note" class="auto-note" hidden>Ready proxies belong to third parties. HTTPS sites stay end-to-end encrypted; still, use your own server for sensitive accounts.</div>
     </section>
 
     <div id="alert" class="alert" role="alert" hidden></div>
 
-    <div id="hint" class="hint">Bağlanınca çıkış IP'niz ve konumunuz burada görünür.</div>
+    <div id="hint" class="hint">Once connected, your exit IP and location will appear here.</div>
 
     <footer class="footer">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="4" y="11" width="16" height="10" rx="2"/>
         <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
       </svg>
-      <span>Veriler yalnızca bu tarayıcıda saklanır.</span>
+      <span>Your data is stored only in this browser.</span>
     </footer>
   </div>
 
