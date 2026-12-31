@@ -1,77 +1,76 @@
-# Sunucu Kurulumu — gost HTTPS Proxy (Oracle Cloud Always Free)
+# Server Setup — gost HTTPS Proxy (Oracle Cloud Always Free)
 
-Bu klasör, Tünel eklentisinin bağlanacağı **HTTPS proxy** sunucusunu kurar. Sunucu tarafında kullanılan tek bileşen MIT lisanslı [`gost`](https://github.com/go-gost/gost) v3'tür; TLS sertifikası Let's Encrypt'ten alınır.
+This folder sets up the **HTTPS proxy** server to which the Tunnel plugin will connect. The only component used on the server side is the MIT licensed [`gost`](https://github.com/go-gost/gost) v3; The TLS certificate is obtained from Let's Encrypt.
 
 ```
 İstemci (Chrome) ──TLS + HTTP CONNECT + Basic Auth──► gost (8443/tcp) ──► İnternet
 ```
 
-Herhangi bir Ubuntu/Debian VPS üzerinde de çalışır (Hetzner, DigitalOcean, Contabo, kendi makinanız…). Oracle Cloud Always Free kısmı ücretsiz seçenek içindir.
+It also works on any Ubuntu/Debian VPS (Hetzner, DigitalOcean, Contabo, your own machine…). Oracle Cloud Always Free part is for the free option.
 
-> **Not:** Eklenti (v1.1.0+) hazır ücretsiz proxy'lerle kurulum gerektirmeden de çalışır. Bu sunucu isteğe bağlıdır; bankacılık/e-posta gibi hassas oturumlarda ve şifreli proxy bağlantısı istediğinizde kullanılır (hazır proxy'ler `http`, bu sunucu `https` + TLS sunar).
+> **Note:** The plugin (v1.1.0+) also works with ready-made free proxies without requiring installation. This server is optional; used for sensitive sessions like banking/email and when you want an encrypted proxy connection (ready proxies `http`, this server offers `https` + TLS).
 
 ---
 
-## 1. Oracle Cloud Always Free'de instance açma
+## 1. Opening an instance in Oracle Cloud Always Free
 
-1. **Hesap:** <https://cloud.oracle.com> üzerinden Always Free hesabı oluşturun. Telefon ve kart doğrulaması istenir; Always Free kaynaklarında ücret alınmaz. Kayıt sırasında mutlaka **Always Free** seçeneklerini seçin.
-2. **Bölge (home region):** Size yakın bir bölge seçin (ör. Almanya–Frankfurt, Hollanda–Amsterdam, İsveç–Stockholm). Always Free ARM (A1) kaynakları **yalnızca ana bölgede** açılabilir; sonradan değiştirilemez.
-3. **Instance oluşturma:** *Compute → Instances → Create instance*
-   - **Image:** Ubuntu 24.04 (veya 22.04), Always Free uygun imaj.
+1. **Account:** Create an Always Free account via <ZXMD125ZX>. Phone and card verification required; There is no charge for Always Free resources. Be sure to select the **Always Free** options when registering.
+2. **Region (home region):** Select a region close to you (e.g. Germany–Frankfurt, Netherlands–Amsterdam, Sweden–Stockholm). Always Free ARM (A1) resources can be opened **only in home region**; cannot be changed later.
+3. **Instance creation:** *Compute → Instances → Create instance*
+   - **Image:** Ubuntu 24.04 (or 22.04), Always Free suitable image.
    - **Shape:**
-     - `VM.Standard.A1.Flex` (ARM Ampere) — Always Free toplam 4 OCPU / 24 GB RAM. Örn. 1 OCPU / 6 GB yeter değer; 4 OCPU / 24 GB da tek instance'a verilebilir.
-     - veya `VM.Standard.E2.1.Micro` (AMD x86, 1/8 OCPU, 1 GB RAM).
-     - A1 için "Out of host capacity" hatası alırsanız farklı bir Availability Domain deneyin veya birkaç saat sonra tekrar deneyin; sayfayı yenileyip yeniden denemek yaygın çözümdür.
-   - **Networking:** Public subnet seçin ve **Assign a public IPv4 address** açık olsun. Instance'ın genel IP'sini not edin.
-   - **SSH keys:** "Generate a key pair for me" seçip özel anahtarı (`.key`) indirin. (Kendi anahtarınızı da yükleyebilirsiniz.)
-   - Boot volume varsayılanı (~47 GB) Always Free 200 GB blok depolama limiti içindedir.
-4. **Güvenlik listesi (VCN Security List):** *Networking → Virtual Cloud Networks → VCN'niz → Security Lists → Default Security List → Add Ingress Rules* ile iki kural ekleyin:
+     - `VM.Standard.A1.Flex` (ARM Ampere) — Always Free total 4 OCPU / 24 GB RAM. Ex. 1 OCPU / 6 GB is sufficient; 4 OCPU / 24 GB can also be given to a single instance.
+     - or `VM.Standard.E2.1.Micro` (AMD x86, 1/8 OCPU, 1 GB RAM).
+     - If you get an "Out of host capacity" error for A1, try a different Availability Domain or try again after a few hours; A common solution is to refresh the page and try again.
+   - **Networking:** Select public subnet and let **Assign a public IPv4 address** be on. Note the public IP of the instance.
+   - **SSH keys:** Select "Generate a key pair for me" and download the private key (`.key`). (You can also upload your own key.)
+   - Boot volume default (~47 GB) is within the Always Free 200 GB block storage limit.
+4. **Security list (VCN Security List):** Add two rules via *Networking → Virtual Cloud Networks → Your VCN → Security Lists → Default Security List → Add Ingress Rules*:
 
-   | Source | IP Protocol | Destination Port Range | Amaç |
+   | Source | IP Protocol | Destination Port Range | Purpose |
    |---|---|---|---|
-   | `0.0.0.0/0` | TCP | `80` | Let's Encrypt sertifika doğrulama + otomatik yenileme |
-   | `0.0.0.0/0` | TCP | `8443` | Proxy (farklı `PORT` kullanacaksanız onu yazın) |
+   | `0.0.0.0/0` | TCP | `80` | Let's Encrypt certificate verification + auto-renewal |
+   | `0.0.0.0/0` | TCP | `8443` | Proxy (if you will use a different `PORT`, type it) |
 
-   > VCN'de Internet Gateway ve varsayılan route table (`0.0.0.0/0 → Internet Gateway`) hazır gelir; public subnet kullandıysanız ek ayar gerekmez.
+   > VCN comes with Internet Gateway and default route table (`0.0.0.0/0 → Internet Gateway`); If you used public subnet, no additional settings are required.
    >
-   > **Oracle Ubuntu imajlarındaki yerel iptables:** Bu imajlarda `INPUT` zincirinin sonunda REJECT kuralı vardır. `install.sh` gerekli `ACCEPT` kurallarını `iptables` ile ekler ve `netfilter-persistent` ile kalıcı yapar. Elle kurulum yapıyorsanız bunu unutmayın (aşağıda komutları var).
-
-> **Not (Always Free geri kazanma):** Oracle, Always Free ARM instance'larını uzun süre hareketsiz kalırsa geri alabilir. Sunucunuz sürekli açık kalacağı için risk düşüktür; istenirse hesabı Kullandıkça Öde (PAYG)'ye yükseltmek bu riski azaltır. Always Free limitleri içinde kaldığınız sürece ücret çıkmaz; limit dışına çıkmamaya dikkat edin.
+   > **Native iptables on Oracle Ubuntu images:** These images have a REJECT rule at the end of the `INPUT` chain. `install.sh` adds the necessary `ACCEPT` rules with `iptables` and makes them persistent with `netfilter-persistent`. Remember this if you are installing manually (commands below).
+> **Note (Always Free reclaim):** Oracle may reclaim Always Free ARM instances if they remain inactive for a long period of time. The risk is low because your server will always be on; Upgrading the account to Pay As You Go (PAYG) if desired reduces this risk. As long as you stay within the Always Free limits, there will be no fee; Be careful not to go beyond the limit.
 
 ---
 
-## 2. Alan adı (DNS)
+## 2. Domain name (DNS)
 
-Let's Encrypt'in sertifika verebilmesi için alan adınızın bir A kaydı sunucunuzun genel IP'sine bakmalıdır:
+In order for Let's Encrypt to issue a certificate, an A record of your domain must point to your server's public IP:
 
-- Örnek: `vpn.alanadiniz.com` → `A` → `SUNUCU_PUBLIC_IP` (TTL 300 sn veya otomatik).
-- Cloudflare kullanıyorsanız kaydı **DNS only** (gri bulut) yapın. Turuncu bulut (proxy) açıkken 8443/TLS trafiği Cloudflare üzerinden geçer ve bu kurulum çalışmaz.
-- Kaydı doğrulayın:
+- Example: `vpn.alanadiniz.com` → `A` → `SUNUCU_PUBLIC_IP` (TTL 300 sec or auto).
+- If you are using Cloudflare, set the registration to **DNS only** (gray cloud). When the orange cloud (proxy) is on, 8443/TLS traffic goes through Cloudflare and this setup does not work.
+- Verify registration:
 
   ```powershell
   nslookup vpn.alanadiniz.com 8.8.8.8
   ```
 
-  Dönen adres sunucunuzun IP'si olmalı. DNS yayılması birkaç dakika sürebilir.
+  The returned address must be your server's IP. DNS propagation may take several minutes.
 
 ---
 
-## 3. Kurulum (`install.sh`)
+## 3. Installation (`install.sh`)
 
-Betik Ubuntu/Debian içindir ve root olarak çalıştırılmalıdır. Yaptıkları:
+The script is for Ubuntu/Debian and must be run as root. What they do:
 
-1. `curl`, `ca-certificates`, `certbot` paketlerini kurar.
-2. `gost` v3'ü indirir (`/usr/local/bin/gost`). Sürüm sabitlenmediyse GitHub'daki en son sürüm sorgulanır; olmazsa `3.3.3` kullanılır.
-3. Yerel güvenlik duvarında 80/tcp ve proxy portunu açar (ufw varsa + iptables, kalıcı).
-4. `certbot certonly --standalone` ile Let's Encrypt sertifikasını alır (80/tcp gerekir; mevcut sertifika varsa yeniden almaz).
-5. `/etc/gost/gost.yml` dosyasını yazar (`http` handler + Basic auth + `tls` listener) ve sertifikaları `/etc/gost/` altına `root:gost` izinleriyle kopyalar.
-6. `gost` systemd servisini oluşturur, etkinleştirir ve başlatır (ayrıcalıksız `gost` kullanıcısı, sandbox ayarları).
-7. Let's Encrypt yenilemesinde sertifikaları kopyalayıp servisi yeniden başlatan deploy hook'u kurar.
-8. Yerel bir proxy testi çalıştırır ve eklentiye gireceğiniz bilgileri özetler.
+1. Installs packages `curl`, `ca-certificates`, `certbot`.
+2. Downloads `gost` v3 (`/usr/local/bin/gost`). If the version is not pinned, the latest version on GitHub is queried; Otherwise, `3.3.3` is used.
+3. Opens 80/tcp and proxy port on local firewall (if ufw + iptables, persistent).
+4. With `certbot certonly --standalone`, imports the Let's Encrypt certificate (requires 80/tcp; does not reimport if existing certificate).
+5. Writes the `/etc/gost/gost.yml` file (`http` handler + Basic auth + `tls` listener) and copies the certificates under `/etc/gost/` with `root:gost` permissions.
+6. Creates, activates and starts the `gost` systemd service (unprivileged `gost` user, sandbox settings).
+7. Let's Encrypt installs the deploy hook, which copies the certificates and restarts the service on renewal.
+8. Runs a local proxy test and summarizes the information you enter into the plugin.
 
-### Kopyala ve çalıştır
+### Copy and run
 
-Windows'ta PowerShell'den (indirdiğiniz anahtar dosyası örn. `C:\Users\acer\tunel-key.pem`):
+From PowerShell on Windows (downloaded key file e.g. `C:\Users\acer\tunel-key.pem`):
 
 ```powershell
 scp -i C:\Users\acer\tunel-key.pem server\install.sh ubuntu@SUNUCU_IP:/tmp/install.sh
@@ -80,32 +79,32 @@ ssh -i C:\Users\acer\tunel-key.pem ubuntu@SUNUCU_IP
 sudo bash /tmp/install.sh
 ```
 
-`ssh` "UNPROTECTED PRIVATE KEY FILE" derse anahtar dosyasının izinlerini daraltın:
+If `ssh` says "UNPROTECTED PRIVATE KEY FILE", narrow down the permissions of the key file:
 
 ```powershell
 icacls C:\Users\acer\tunel-key.pem /inheritance:r /grant:r "$($env:USERNAME):(R)"
 ```
 
-Betik sırayla sorar:
+The script asks in order:
 
-- **Alan adı:** `vpn.alanadiniz.com`
-- **Let's Encrypt e-posta:** sertifika uyarıları için (örn. `ben@ornek.com`)
-- **Proxy kullanıcı adı:** örn. `acer` (varsayılan `kullanici`)
-- **Proxy şifresi:** en az 12 karakter; sonunda ekranda görünmez.
+- **Domain name:** `vpn.alanadiniz.com`
+- **Let's Encrypt email:** for certificate warnings (e.g. `ben@ornek.com`)
+- **Proxy username:** e.g. `acer` (default `kullanici`)
+- **Proxy password:** at least 12 characters; eventually it does not appear on the screen.
 
-### Ortam değişkenleriyle (soru sormadan)
+### With environment variables (no questions asked)
 
 ```bash
 sudo DOMAIN=vpn.alanadiniz.com EMAIL=ben@ornek.com PROXY_USER=acer PROXY_PASS='en-az-12-karakterli-sifre' bash /tmp/install.sh
 ```
 
-İsteğe bağlı değişkenler: `PORT` (varsayılan `8443`), `GOST_VERSION` (örn. `3.3.3`; boş bırakılırsa en son sürüm denenir).
+Optional variants: `PORT` (default `8443`), `GOST_VERSION` (e.g. `3.3.3`; if left blank, the latest version is tried).
 
-> Kabuk geçmişine şifre yazmamak için etkileşimli kurulumu veya komuttan önce `read -rsp` ile değişken atamayı tercih edin.
+> To avoid writing passwords in the shell history, choose interactive installation or assigning variables with `read -rsp` before the command.
 
-### Kurulum sonrası doğrulama
+### Post-installation verification
 
-Sunucuda:
+On the server:
 
 ```bash
 systemctl status gost --no-pager
@@ -113,29 +112,28 @@ journalctl -u gost -n 30 --no-pager
 ss -tlnp | grep -E ':8443|:80'
 ```
 
-Kendi bilgisayarınızdan (PowerShell):
+From your own computer (PowerShell):
 
 ```powershell
 curl.exe -x https://KULLANICI:SIFRE@vpn.alanadiniz.com:8443 https://api.ipify.org
 ```
 
-Dönen IP sunucunuzun public IP'si olmalı. Şifrede `@ : / # ?` gibi karakterler varsa `curl` için URL-encode gerekebilir; eklentide böyle bir sorun yoktur (kullanıcı adı/şifre ayrı alanlardır).
+The returned IP must be the public IP of your server. If the password contains characters such as `@ : / # ?`, URL-encode for `curl` may be required; There is no such problem in the plugin (username/password are separate fields).
 
-### Eklentiye gireceğiniz bilgiler
+### Information you will enter into the plugin
 
-| Eklenti alanı | Değer |
+| Plugin area | Value |
 |---|---|
-| Proxy türü | `HTTPS (önerilen — TLS şifreli)` |
-| Sunucu adresi | `vpn.alanadiniz.com` |
-| Port | `8443` (veya `PORT` ile değiştirdiyseniz o) |
-| Kullanıcı adı | `PROXY_USER` |
-| Şifre | `PROXY_PASS` |
+| Proxy type | `HTTPS (önerilen — TLS şifreli)` |
+| Server address | `vpn.alanadiniz.com` |
+| Port | `8443` (or that if you replaced it with `PORT`) |
+| Username | `PROXY_USER` |
+| Password | `PROXY_PASS` |
 
 ---
 
-## 4. Elle kurulum (install.sh kullanmadan)
-
-Betiği çalıştırmak istemiyorsanız adımlar:
+## 4. Manual installation (without using install.sh)
+If you don't want to run the script, here are the steps:
 
 ```bash
 # 1) Paketler
@@ -166,7 +164,7 @@ sudo install -m 0640 -o root -g gost gost.yml.example /etc/gost/gost.yml
 sudo nano /etc/gost/gost.yml
 ```
 
-`/etc/gost/gost.yml` içeriği (örnek dosyanın aynısı):
+Contents of `/etc/gost/gost.yml` (same as sample file):
 
 ```yaml
 services:
@@ -184,7 +182,7 @@ services:
         keyFile: /etc/gost/key.pem
 ```
 
-Systemd servisi (`/etc/systemd/system/gost.service`):
+Systemd service (`/etc/systemd/system/gost.service`):
 
 ```ini
 [Unit]
@@ -217,43 +215,43 @@ sudo systemctl enable --now gost
 sudo systemctl status gost --no-pager
 ```
 
-Sertifika yenilemesi için: `certbot.timer` (paketle gelir) yenileyince `/etc/gost/cert.pem` ve `key.pem` kopyalarının güncellenmesi ve servisin yeniden başlaması gerekir. `install.sh` bunun için `/etc/letsencrypt/renewal-hooks/deploy/tunel-gost.sh` dosyasını kurar; elle kurulumda bu hook'u da ekleyin.
+For certificate renewal: When renewing `certbot.timer` (included), copies of `/etc/gost/cert.pem` and `key.pem` need to be updated and service must be restarted. `install.sh` installs `/etc/letsencrypt/renewal-hooks/deploy/tunel-gost.sh` file for this; Add this hook in manual installation.
 
 ---
 
-## 5. Günlük kullanım
+## 5. Daily use
 
-| İşlem | Komut |
+| Transaction | Command |
 |---|---|
-| Durum | `systemctl status gost` |
-| Canlı günlük | `journalctl -u gost -f` |
-| Yeniden başlat | `sudo systemctl restart gost` |
-| Yapılandırmayı gör | `sudo cat /etc/gost/gost.yml` |
-| Şifre değiştir | `sudo nano /etc/gost/gost.yml` → `password` satırını değiştir → `sudo systemctl restart gost` → eklentide sunucuyu düzenleyip yeni şifreyi girin |
-| Sertifika yenilemeyi dene | `sudo certbot renew --dry-run` |
-| Zamanlayıcıyı kontrol et | `systemctl list-timers | grep certbot` |
-| Dinlenen portlar | `ss -tlnp | grep gost` |
+| Status | `systemctl status gost` |
+| Live diary | `journalctl -u gost -f` |
+| Restart | `sudo systemctl restart gost` |
+| See configuration | `sudo cat /etc/gost/gost.yml` |
+| Change password | `sudo nano /etc/gost/gost.yml` → change the line `password` → `sudo systemctl restart gost` → edit the server in the plugin and enter the new password |
+| Try renewing certificate | `sudo certbot renew --dry-run` |
+| Check timer | `systemctl list-timers | grep certbot` |
+| Listening ports | `ss -tlnp | grep gost` |
 
-**Sertifika yenileme:** Let's Encrypt sertifikaları 90 gündür; certbot zamanlayıcısı son 30 günde otomatik yeniler. Yenileme `--standalone` ile 80/tcp üzerinden yapılır; bu yüzden VCN güvenlik listesinde 80/tcp'yi açık tutun. 80/tcp'yi açık tutmak istemiyorsanız DNS-01 doğrulamasına (sağlayıcı API'si gerekir) geçebilirsiniz; bu durumda 443/8443 dışındaki portu kapatabilirsiniz.
+**Certificate renewal:** Let's Encrypt certificates are valid for 90 days; certbot timer automatically refreshes in the last 30 days. Refresh is done via 80/tcp with the `--standalone`; so keep 80/tcp turned on in the VCN security list. If you don't want to keep 80/tcp on, you can switch to DNS-01 validation (provider API required); In this case, you can close the port other than 443/8443.
 
-**Günlük:** gost varsayılan olarak erişim günlüğü yazmaz (yalnızca hata/başlangıç satırları systemd journal'a düşer).
+**Logging:** gost does not log access by default (only error/start lines fall into the systemd journal).
 
 ---
 
-## 6. Sorun giderme
+## 6. Troubleshooting
 
-| Belirti | Olası neden / çözüm |
+| Symptom | Possible cause / solution |
 |---|---|
-| Eklenti: "Sunucuya ulaşılamadı…" | 1) VCN Security List'te 8443/tcp yok. 2) Yerel iptables kuralı yok: `sudo iptables -L INPUT -n --line-numbers` ile bakın, `install.sh`'ı yeniden çalıştırın. 3) `systemctl status gost` pasif. 4) DNS A kaydı yanlış IP'ye bakıyor (`nslookup`). 5) Eklentide adres/port yanlış. |
-| `certbot` başarısız: "Timeout during connect" | DNS A kaydı sunucuya bakmıyor, yayılmamış veya 80/tcp hem VCN'de hem iptables'ta kapalı. `sudo iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT` ve VCN kuralı; `dig +short vpn.alanadiniz.com` (veya `nslookup`) kontrol edin. |
-| `curl: (35) … SSL connect error / handshake failure` | Sertifika alan adıyla eşleşmiyor (yanlış alan adıyla kurulum) veya Cloudflare turuncu bulut açık. Gri bulut yapın; alan adını düzeltip sertifikayı yeniden alın. |
-| Bağlanıyor ama "Bağlı — sorunlu" / kırmızı `!` | Watchdog çıkış IP'sini doğrulayamadı. Sunucuda `systemctl status gost` ve `journalctl -u gost -n 50`; internet erişimi ve saat dilimi (`timedatectl`) kontrol edin. |
-| `gost` servisi başlamıyor | `journalctl -u gost -n 50 --no-pager` çıktısına bakın: genelde YAML sözdizimi (tırnaklar) veya sertifika dosyası izinleri (`/etc/gost/key.pem` `root:gost 0640` olmalı). |
-| Bağlanınca internet tamamen gidiyor | Sunucu ayakta değilken Chrome trafiği proxy'ye zorlanır; popup'tan **Bağlantıyı Kes**'e basın (veya `chrome://settings/system` → proxy'yi kapatın). Eklenti başarısız bağlanmada ayarları geri alır, ancak sunucu sonradan çökerse bağlantıyı kesmek gerekir. |
-| Yeniden başlatma sonrası erişim yok | iptables kuralları kalıcı olmamış olabilir: `sudo netfilter-persistent save` veya `install.sh`'ı tekrar çalıştırın (sertifika varsa yeniden alınmaz). |
-| Eklenti "Proxy ayarları uygulanamadı" diyor | Chrome'da proxy ayarları bir ilke (policy) ile kilitlenmiş olabilir; `chrome://policy` kontrol edin. |
+| Plugin: "The server could not be reached..." | 1) There is no 8443/tcp in the VCN Security List. 2) No local iptables rule: See with `sudo iptables -L INPUT -n --line-numbers`, re-run `install.sh`. 3) `systemctl status gost` passive. 4) DNS A record is looking at wrong IP (`nslookup`). 5) Address/port is wrong in the plugin. |
+| `certbot` failed: "Timeout during connect" | The DNS A record is not facing the server, is not propagated, or 80/tcp is turned off in both VCN and iptables. `sudo iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT` and VCN rule; Check out `dig +short vpn.alanadiniz.com` (or `nslookup`). |
+| `curl: (35) … SSL connect error / handshake failure` | Certificate does not match domain (installed with wrong domain) or Cloudflare orange cloud is on. Make a gray cloud; Correct the domain name and re-obtain the certificate. |
+| Connecting but "Connected — problematic" / red `!` | Watchdog could not verify the exit IP. `systemctl status gost` and `journalctl -u gost -n 50` on the server; Check internet access and time zone (`timedatectl`). |
+| `gost` service does not start | Look at the output of `journalctl -u gost -n 50 --no-pager`: usually YAML syntax (quotes) or certificate file permissions (`/etc/gost/key.pem` should be `root:gost 0640`). |
+| When connected, the internet is completely gone | When the server is not up, Chrome traffic is forced to proxy; press **Disconnect** from the popup (or `chrome://settings/system` → turn off proxy). The plugin rolls back the settings on unsuccessful connection, but if the server subsequently crashes, it is necessary to disconnect. |
+| No access after reboot | iptables rules may not have persisted: rerun `sudo netfilter-persistent save` or `install.sh` (certificate will not be reimported if present). |
+| Plugin says "Proxy settings could not be applied" | In Chrome, proxy settings may be locked by a policy; Check out `chrome://policy`. |
 
-Sunucuda hızlı kontroller:
+Quick checks on the server:
 
 ```bash
 # Servis ayakta mı, port dinliyor mu?
@@ -269,7 +267,7 @@ curl.exe -v -x https://KULLANICI:SIFRE@vpn.alanadiniz.com:8443 https://api.ipify
 
 ---
 
-## 7. Kaldırma
+## 7. Uninstall
 
 ```bash
 sudo systemctl disable --now gost
@@ -284,39 +282,38 @@ sudo iptables -D INPUT -p tcp --dport 80 -j ACCEPT
 sudo iptables -D INPUT -p tcp --dport 8443 -j ACCEPT
 sudo netfilter-persistent save
 ```
-
-Oracle'da instance'ı silmek için *Compute → Instances → instance → Terminate*; ücretsiz kaynakları kullanmadığınızda hesabınızda ek ücret oluşmaz.
-
----
-
-## 8. Güvenlik ipuçları
-
-- Şifre en az 12–16 karakter, rastgele ve yalnızca bu iş için olsun; yönetici parolanızla aynı olmasın.
-- SSH anahtarınızı iyi koruyun; Oracle güvenlik listesinde 22/tcp'yi mümkünse kendi IP'nize kısıtlayın.
-- Proxy portunu (8443) standart dışı bir portla değiştirmek isterseniz `PORT=...` ile kurabilirsiniz; güvenlik Basic Auth + TLS'e dayanır, portu gizlemek güvenlik önlemi değildir.
-- Bu sunucu yalnızca sizin kullanımınız içindir; kimlik bilgilerini paylaşmayın. Gost'un erişim günlüğü tutmadığını unutmayın; kendi trafik kayıtlarınızı tutmak isterseniz gost'un logger ayarlarını ayrıca inceleyebilirsiniz.
-- Sunucuyu güncel tutun: `sudo apt-get update && sudo apt-get upgrade -y` (gost ikilisi bundan etkilenmez; güncellemek için `GOST_VERSION=...` veya en son sürümle `install.sh` tekrar çalıştırılabilir).
+To delete the instance in Oracle: *Compute → Instances → instance → Terminate*; If you do not use free resources, there will be no additional charges on your account.
 
 ---
 
-## 9. İkinci sunucu (otomatik yedek)
+## 8. Safety tips
 
-Eklentinin yedek/failover özelliği için farklı bir bölgede ikinci bir sunucu açmak en iyi yöntemdir:
-
-1. İkinci bir VPS/Instance alın (örneğin birincisi Frankfurt ise ikincisi Amsterdam veya ABD).
-2. Bu dosyadaki 1–3. adımları ikinci sunucu için tekrarlayın (farklı alan adı veya aynı alan adının ikinci bir A kaydı; örn. `vpn2.alanadiniz.com`).
-3. Eklenti Ayarlar → **Yeni Sunucu** ile ikinci sunucuyu da ekleyin.
-4. **Bağlantı koparsa yedek sunucuya geç** seçeneğinin açık olduğundan emin olun (varsayılan açık).
-
-Eklenti bağlıyken dakikada bir çıkış IP'sini kontrol eder; birinci sunucu düşerse listedeki diğer sunucular sırayla denenir ve çalışan ilk sunucuya geçilir. Hazır ücretsiz proxy'lerde ise yedek seçiminde önce aynı ülke, sonra diğer ülkeler gecikmeye göre denenir.
+- The password should be at least 12–16 characters, random and for this purpose only; It should not be the same as your administrator password.
+- Protect your SSH key well; In the Oracle security list, restrict 22/tcp to your own IP if possible.
+- If you want to change the proxy port (8443) to a non-standard port, you can install it with `PORT=...`; security is based on Basic Auth + TLS, hiding the port is not a security measure.
+- This server is for your use only; Do not share identification information. Note that Gost does not keep access logs; If you want to keep your own traffic records, you can also examine gost's logger settings.
+- Keep the server up to date: `sudo apt-get update && sudo apt-get upgrade -y` (gost binary is not affected by this; to update it can be run again `GOST_VERSION=...` or `install.sh` with the latest version).
 
 ---
 
-## 10. Alternatif: Xray + VLESS + REALITY (derin paket incelemesine karşı)
+## 9. Second server (automatic backup)
 
-Bazı ağlar/ülkeler standart HTTPS proxy el sıkışmasını tespit edip engelleyebilir. Bu durumda REALITY, bağlantıyı gerçek bir büyük siteye (varsayılan `www.microsoft.com`) normal TLS ziyareti gibi gösterir.
+It is best to open a second server in a different region for the backup/failover feature of the plugin:
 
-### Sunucu kurulumu
+1. Get a second VPS/Instance (e.g. if the first one is Frankfurt, the second one is Amsterdam or USA).
+2. Steps 1–3 in this file. Repeat the steps for the second server (different domain or a second A record of the same domain; e.g. `vpn2.alanadiniz.com`).
+3. Add the second server via Plugin Settings → **New Server**.
+4. Make sure that **Switch to backup server if connection drops** is turned on (default is on).
+
+The plugin checks the output IP every minute while connected; If the first server goes down, the other servers in the list are tried one by one and the first server that works is switched to. In ready-made free proxies, when choosing a backup, the same country is first tried, then other countries are tried according to the delay.
+
+---
+
+## Alternative 10: Xray + VLESS + REALITY (versus deep packet inspection)
+
+Some networks/countries may detect and block the standard HTTPS proxy handshake. In this case, REALITY shows the connection as a normal TLS visit to a real large site (default `www.microsoft.com`).
+
+### Server setup
 
 ```bash
 sudo bash server/install-xray.sh
@@ -324,20 +321,19 @@ sudo bash server/install-xray.sh
 sudo PORT=443 REALITY_DOMAIN=www.microsoft.com bash server/install-xray.sh
 ```
 
-Betik Xray-core'u kurar, UUID/x25519 anahtarları/shortId üretir, REALITY yapılandırmasını yazar, 443/tcp güvenlik duvarı kurallarını ekler ve bitiminde bir `vless://...` bağlantı bağlantısı ile QR çıktısı verir. Oracle VCN Security List'te de **443/tcp**'yi açmayı unutmayın.
+The script installs the Don't forget to turn on **443/tcp** in the Oracle VCN Security List as well.
 
-### İstemci (bu eklentiyle kullanım)
+### Client (use with this plugin)
 
-Chrome eklentisi Xray'i kendi içinde çalıştıramaz; yerelde bir Xray/SOCKS köprüsü gerekir:
+The Chrome extension cannot run Xray internally; local requires an Xray/SOCKS bridge:
 
-1. [Xray-core](https://github.com/XTLS/Xray-core/releases) Windows sürümünü indirip bir klasöre çıkarın (veya v2rayN/NekoBox gibi bir istemci kullanın).
-2. `server/xray-client-config.example.json` dosyasını `config.json` olarak kopyalayıp içindeki `SUNUCU_IP`, `UUID`, `PUBLIC_KEY`, `SHORT_ID` alanlarını sunucu betiğinin çıktısıyla doldurun.
-3. Aynı klasörde çalıştırın: `xray.exe run -c config.json` → yerelde `127.0.0.1:10808` SOCKS5 kapısı açılır.
-4. Eklenti → Ayarlar → Yeni Sunucu:
-   - Tür: **SOCKS5**
-   - Adres: `127.0.0.1`
+1. Download the Windows version of [Xray-core](https://github.com/XTLS/Xray-core/releases) and extract it to a folder (or use a client like v2rayN/NekoBox).
+2. Copy the `server/xray-client-config.example.json` file as `config.json` and fill in the `SUNUCU_IP`, `UUID`, `PUBLIC_KEY`, `SHORT_ID` fields with the output of the server script.
+3. Run in the same folder: `xray.exe run -c config.json` → `127.0.0.1:10808` in the local SOCKS5 port opens.
+4. Plugin → Settings → New Server:
+   - Type: **SOCKS5**
+   - Address: `127.0.0.1`
    - Port: `10808`
-   - Kullanıcı adı/şifre: boş
-5. Popup'tan bu düğümü seçip Bağlan'a basın. Chrome trafiği yerel SOCKS köprüsü üzerinden REALITY tüneline girer.
-
-> Not: REALITY sunucusu 443 kullandığı için aynı makinede gost HTTPS proxy'si için 8443 kullanmaya devam edebilirsiniz; iki servis farklı portlarda birlikte çalışabilir. Yerel Xray istemcisini başlangıçta otomatik çalıştırmak için Windows'ta bir Görev Zamanlayıcı görevi oluşturabilirsiniz.
+   - Username/password: empty
+5. Select this node from the popup and press Connect. Chrome traffic enters the REALITY tunnel via the local SOCKS bridge.
+> Note: Since the REALITY server uses 443, you can still use 8443 for gost HTTPS proxy on the same machine; Two services can run together on different ports. You can create a Task Scheduler task in Windows to automatically run the native Xray client at startup.

@@ -1,45 +1,45 @@
-# Değişiklik Günlüğü
+# Changelog
 
-Bu proje kişisel kullanım içindir. Sürüm numaraları `major.minor.patch` biçimindedir; hazır proxy listesi ise her gün GitHub Actions tarafından ayrıca yayımlanır (`seed-YYYYMMDD` etiketli ön sürümler).
+This project is for personal use. Version numbers are in the format `major.minor.patch`; The ready proxy list is also published daily by GitHub Actions (pre-releases labeled `seed-YYYYMMDD`).
 
 ## [1.2.0] - 2026-12-30
 
-### Eklendi
-- **GitHub üzerinden otomatik güncelleme:** Hazır proxy listesi artık GitHub'daki `extension/seed-nodes.json` dosyasından da güncellenebiliyor. Ayarlar → Güncellemeler panelinden açılıp kapatılabilir; varsayılan olarak açık.
-- **Yeni sürüm denetimi:** GitHub Releases üzerinden yeni eklenti sürümü denetlenir; popup'ta ve ayarlar sayfasında indirme bağlantılı uyarı gösterilir.
-- **Güncellemeler paneli (Ayarlar):** otomatik liste güncelleme anahtarı, sürüm denetim anahtarı, "Şimdi Denetle" düğmesi, son denetim/liste bilgisi ve sürüm notları.
-- **MITM / TLS bütünlük kontrolü:** Hazır proxy'ler artık yalnızca IP döndürmekle değil; `google.com/generate_204` ve `cloudflare.com/cdn-cgi/trace` üzerinden sertifika doğrulamasıyla da test edilir. HTTPS trafiğinin sertifikasını değiştiren (araya giren) proxy'ler hem taramada elenir hem de bağlantı sırasında reddedilip yedeğe geçilir.
+### Added
+- **Automatic update via GitHub:** The ready proxy list can now be updated from the `extension/seed-nodes.json` file on GitHub. It can be turned on or off from the Settings → Updates panel; On by default.
+- **New version checking:** New plugin version is checked via GitHub Releases; Warning with download link is shown in popup and settings page.
+- **Updates panel (Settings):** automatic listing update switch, version control switch, "Check Now" button, last audit/listing information, and release notes.
+- **MITM / TLS integrity check:** Ready-made proxies are no longer just about returning IP; It is also tested with certificate verification via `google.com/generate_204` and `cloudflare.com/cdn-cgi/trace`. Proxies that change (intercept) the certificate of HTTPS traffic are both eliminated in the scanning and rejected during the connection and switched to backup.
 - **GitHub Actions:**
-  - `daily-seed.yml` — her gün 03:23 UTC'de proxy taraması yapar, TLS kontrolünden geçenleri tohum listesine işler, repo'ya işler ve `seed-YYYYMMDD` etiketli günlük ön sürüm olarak listeyi + ham tarama JSON'unu yayımlar.
-  - `release.yml` — `v*` etiketlerinde eklentiyi ZIP'leyip GitHub Release'e yükler.
-- **Xray (VLESS + REALITY) sunucu betiği:** `server/install-xray.sh` ve `server/xray-client-config.example.json` ile derin paket incelemesine karşı daha dayanıklı ikinci bir protokol seçeneği. Eklenti, yerel Xray/SOCKS köprüsü üzerinden `socks5 127.0.0.1:10808` düğümüyle bağlanır.
-- `extension/seed-nodes.json` — tohum listesinin makine tarafından okunabilir JSON kopyası (otomatik güncelleme bunun üzerinden çalışır).
+  - `daily-seed.yml` — performs a proxy scan every day at 03:23 UTC, commits what passes the TLS check to the seed list, commits it to the repo, and publishes the list + raw scan JSON as a daily pre-release tagged `seed-YYYYMMDD`.
+  - `release.yml` — ZIPs the plugin in `v*` tags and uploads it to GitHub Release.
+- **Xray (VLESS + REALITY) server script:** A second protocol option that is more resilient to deep packet inspection with `server/install-xray.sh` and `server/xray-client-config.example.json`. The plug-in connects with the `socks5 127.0.0.1:10808` node via the native Xray/SOCKS bridge.
+- `extension/seed-nodes.json` — machine-readable JSON copy of the seed list (automatic update works through this).
 
-### Değişti
-- Tohum listesi TLS doğrulamasından geçen proxy'lerle yeniden oluşturuldu: **13 proxy / 12 ülke** (2026-12-30 anlık görüntüsü). Ücretsiz proxy'ler hızla öldüğü için eklenti içi "Hazır Sunucuları Yenile" ve GitHub günlük güncellemeleri asıl tazelik kaynağıdır.
-- Bağlantı ve tarama sondaları artık TLS bütünlük kontrolü de yaptığı için hatalı/araya giren proxy'lerde "HTTPS trafiğine müdahale ediyor" uyarısı gösterilir.
-- Testler: mantık testi **135 kontrol**, gerçek Chrome E2E **35 kontrol** (yeni güncelleme ve dinamik tohum doğrulamalarıyla).
+### Changed
+- Seed list recreated with proxies that pass TLS authentication: **13 proxies / 12 countries** (snapshot 2026-12-30). Since free proxies are dying fast, in-plugin "Refresh Servers" and GitHub daily updates are the real source of freshness.
+- Since connection and browsing probes now also perform TLS integrity checks, faulty/interfering proxies will display a "Interfering with HTTPS traffic" warning.
+- Tests: logic test **135 checks**, real Chrome E2E **35 checks** (with new update and dynamic seed validations).
 
-### Güvenlik
-- Hazır ücretsiz proxy'lerin üçüncü taraf olduğu uyarısı hem popup'ta hem ayarlarda belirginleştirildi. Hassas hesaplarda kendi `gost` HTTPS veya Xray REALITY sunucusu önerilir.
+### Security
+- The warning that ready-made free proxies are third-party has been made clear both in the popup and in the settings. For sensitive accounts, own `gost` HTTPS or Xray REALITY server is recommended.
 
 ## [1.1.0] - 2026-12-30
 
-### Eklendi
-- Kurulumda otomatik yüklenen hazır ücretsiz proxy listesi (ilk sürümde 36 proxy / 29 ülke).
-- Popup'ta ülkeye göre gruplanmış, bayraklı ve gecikme etiketli sunucu seçimi.
-- "Hazır Sunucuları Yenile" ile eklenti içi canlı proxy taraması (ProxyScrape v4 + mevcut listenin yeniden testi), ilerleme çubuğu ve iptal.
-- Hazır proxy bağlantısında aynı ülkeden başlayan otomatik yedek denemeleri (1 + 3) ve watchdog ile sınırlı failover (4 aday).
-- Türkçe ülke adları ve bayrak yardımcıları (`countries.js`).
-- `tools/scan-free-proxies.ps1` ve `tools/build-seed.ps1`.
+### Added
+- Ready-made free proxy list automatically installed upon installation (36 proxies / 29 countries in the first version).
+- Server selection in popup, grouped by country, with flags and latency labels.
+- In-plugin live proxy scanning with "Refresh Ready Servers" (ProxyScrape v4 + retest of existing list), progress bar and cancellation.
+- Automatic backup attempts (1 + 3) and watchdog limited failover (4 candidates) starting from the same country on a ready proxy connection.
+- Turkish country names and flag assistants (`countries.js`).
+- `tools/scan-free-proxies.ps1` and `tools/build-seed.ps1`.
 
 ## [1.0.0] - 2026-12-30
 
-### Eklendi
-- Manifest V3 Chrome eklentisi: tek tıkla bağlan/kes, `chrome.proxy` ile HTTPS/HTTP/SOCKS proxy desteği.
-- Basic Auth için `webRequest.onAuthRequired` kimlik doğrulama akışı.
-- WebRTC sızıntı koruması (`disable_non_proxied_udp`) ve bağlantı kesilince geri alma.
-- Watchdog ile çıkış IP izleme ve yedek sunucuya otomatik geçiş.
-- Sunucu ekleme/düzenleme/silme, bypass listesi, JSON yedekleme.
-- `gost` v3 HTTPS proxy için `server/install.sh` (Let's Encrypt + systemd + güvenlik duvarı).
-- 70 mantık testi ve 29 E2E kontrolü.
+### Added
+- Manifest V3 Chrome extension: one-click connect/disconnect, HTTPS/HTTP/SOCKS proxy support with `chrome.proxy`.
+- `webRequest.onAuthRequired` authentication flow for Basic Auth.
+- WebRTC leak protection (`disable_non_proxied_udp`) and recovery upon disconnection.
+- Egress IP monitoring with watchdog and automatic switching to backup server.
+- Add/edit/delete server, bypass list, JSON backup.
+- `gost` v3 `server/install.sh` for HTTPS proxy (Let's Encrypt + systemd + firewall).
+- 70 logic tests and 29 E2E checks.
